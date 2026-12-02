@@ -10,6 +10,7 @@ import {
   PlayCircle,
   TrendingUp,
   Sparkles,
+  MessageSquare,
   User,
   Settings,
   LogOut,
@@ -27,6 +28,7 @@ export default function DashboardSidebar() {
     { name: 'Active Session', href: '/dashboard/workout-session', icon: PlayCircle },
     { name: 'Progress Analytics', href: '/dashboard/progress', icon: TrendingUp },
     { name: 'AI Coach & Builder', href: '/dashboard/ai-assistant', icon: Sparkles },
+    { name: 'Community Chat', href: '/dashboard/chat', icon: MessageSquare },
     { name: 'Fitness Profile', href: '/dashboard/profile', icon: User },
     { name: 'Account Settings', href: '/dashboard/settings', icon: Settings },
   ];

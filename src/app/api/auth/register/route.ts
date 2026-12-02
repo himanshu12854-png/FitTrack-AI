@@ -17,16 +17,28 @@ export async function POST(req: Request) {
       );
     }
 
-    const { name, email, password } = validatedData.data;
+    const { name, username, email, password } = validatedData.data;
 
     await connectDB();
 
     const normalizedEmail = email.toLowerCase().trim();
-    const existingUser = await User.findOne({ email: normalizedEmail });
+    const normalizedUsername = username.toLowerCase().trim();
 
-    if (existingUser) {
+    const [existingEmail, existingUsername] = await Promise.all([
+      User.findOne({ email: normalizedEmail }),
+      User.findOne({ username: normalizedUsername }),
+    ]);
+
+    if (existingEmail) {
       return NextResponse.json(
         { success: false, error: 'An account with this email already exists' },
+        { status: 409 }
+      );
+    }
+
+    if (existingUsername) {
+      return NextResponse.json(
+        { success: false, error: 'This username is already taken' },
         { status: 409 }
       );
     }
@@ -35,6 +47,7 @@ export async function POST(req: Request) {
 
     const newUser = await User.create({
       name: name.trim(),
+      username: normalizedUsername,
       email: normalizedEmail,
       password: hashedPassword,
     });
@@ -59,6 +72,7 @@ export async function POST(req: Request) {
         user: {
           id: newUser._id.toString(),
           name: newUser.name,
+          username: newUser.username,
           email: newUser.email,
         },
       },

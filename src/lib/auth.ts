@@ -26,7 +26,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         })
           // One small, indexed query is all credential login needs before
           // bcrypt verification. Do not hydrate unused account fields.
-          .select('_id name email image password')
+          .select('_id name username email role image password')
           .lean();
 
         if (!user || !user.password) {
@@ -45,7 +45,9 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         return {
           id: user._id.toString(),
           name: user.name,
+          username: user.username || null,
           email: user.email,
+          role: user.role || 'user',
           image: user.image,
         };
       },

@@ -6,9 +6,9 @@ import { Activity, ShieldCheck, Heart, Sparkles, Target, Zap } from 'lucide-reac
 import { constructMetadata, generateBreadcrumbSchema } from '@/lib/seo';
 
 export const metadata: Metadata = constructMetadata({
-  title: 'About FitTrack AI — Mission, Team & Engineering Standards',
+  title: 'About FitTrack AI — Mission & Platform Overview',
   description:
-    'FitTrack AI was built by senior engineers and certified sports nutritionists to replace disjointed fitness apps with a unified, science-first tracking platform.',
+    'FitTrack AI brings calorie tracking, workout logging, and AI fitness coaching together in one unified platform.',
   canonical: '/about',
 });
 

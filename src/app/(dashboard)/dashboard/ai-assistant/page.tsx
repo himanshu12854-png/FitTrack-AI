@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import {
   Sparkles,
@@ -18,6 +18,8 @@ import {
 import { IAIMessage } from '@/types';
 import { useToast } from '@/components/ui/Toast';
 import { invalidateCachePrefix } from '@/lib/client-cache';
+import { useVoiceAssistant } from '@/hooks/useVoiceAssistant';
+import VoiceAssistantControls, { FloatingSpeakerPopup } from '@/components/ui/VoiceAssistantControls';
 
 export default function AIAssistantPage() {
   const { toast } = useToast();
@@ -72,49 +74,77 @@ export default function AIAssistantPage() {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, chatLoading]);
 
+  const sendToAgent = useCallback(
+    async (userText: string): Promise<string> => {
+      const trimmed = userText.trim();
+      if (!trimmed) return '';
+
+      const tempUserMsg: IAIMessage = {
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, tempUserMsg]);
+      setChatLoading(true);
+
+      try {
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId: conversationId || undefined,
+            message: trimmed,
+            includeContext: true,
+          }),
+        });
+
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Failed to send message');
+
+        setConversationId(json.data.conversationId);
+        setMessages(json.data.history);
+        return typeof json.data.message === 'string' ? json.data.message : '';
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Unable to connect to AI server.';
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: `⚠️ Error: ${message}`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        throw err instanceof Error ? err : new Error(message);
+      } finally {
+        setChatLoading(false);
+      }
+    },
+    [conversationId]
+  );
+
+  const voice = useVoiceAssistant({
+    onSendToAgent: sendToAgent,
+    onTranscriptUpdate: setInputMessage,
+    pauseDelayMs: 1500,
+  });
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputMessage.trim() || chatLoading) return;
 
+    if (voice.voiceState === 'listening') {
+      voice.submitCurrentTranscript(inputMessage);
+      return;
+    }
+
     const userText = inputMessage.trim();
     setInputMessage('');
-
-    // Optimistically add user message
-    const tempUserMsg: IAIMessage = {
-      role: 'user',
-      content: userText,
-      timestamp: new Date().toISOString(),
-    };
-    setMessages((prev) => [...prev, tempUserMsg]);
-    setChatLoading(true);
+    voice.stopSpeaking();
 
     try {
-      const res = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: conversationId || undefined,
-          message: userText,
-          includeContext: true,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to send message');
-
-      setConversationId(json.data.conversationId);
-      setMessages(json.data.history);
-    } catch (err: any) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: `⚠️ Error: ${err.message || 'Unable to connect to AI server.'}`,
-          timestamp: new Date().toISOString(),
-        },
-      ]);
-    } finally {
-      setChatLoading(false);
+      await sendToAgent(userText);
+    } catch {
+      // Error message is already appended to the chat history by sendToAgent
     }
   };
 
@@ -310,15 +340,19 @@ export default function AIAssistantPage() {
 
           <span className="hidden sm:inline-flex items-center gap-1.5 text-xs text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full font-medium border border-emerald-200">
           <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-          <span>Gemini AI Active</span>
+          <span>AI Coach Active</span>
         </span>
       </div>
 
       {/* Tab 1: AI Chat Assistant */}
       {activeTab === 'chat' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-[72vh] overflow-hidden">
+        <div className="relative bg-white rounded-2xl border border-slate-200/80 shadow-xs flex flex-col h-[76vh] min-h-[540px] overflow-hidden">
           {/* Chat Messages Log */}
-          <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4">
+          <div
+            className={`flex-1 p-4 sm:p-6 overflow-y-auto space-y-4 transition-[padding] ${
+              voice.voiceState !== 'idle' || voice.errorMessage ? 'pb-28' : ''
+            }`}
+          >
             {messages.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center max-w-md mx-auto text-slate-500">
                 <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mb-3">
@@ -411,27 +445,62 @@ export default function AIAssistantPage() {
             <div ref={chatBottomRef} />
           </div>
 
-          {/* Chat Input Bar */}
-          <form
-            onSubmit={handleSendMessage}
-            className="p-3 sm:p-4 border-t border-slate-100 bg-slate-50/50 flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={inputMessage}
-              onChange={(e) => setInputMessage(e.target.value)}
-              placeholder="Ask about your workout split, macros, progressive overload..."
-              className="flex-1 px-4 py-2.5 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          {/* Floating Animated Speaker Pop-Up */}
+          <FloatingSpeakerPopup
+            voiceState={voice.voiceState}
+            interimTranscript={voice.interimTranscript}
+            errorMessage={voice.errorMessage}
+            onSubmitNow={() => voice.submitCurrentTranscript(inputMessage)}
+            onCancelListening={voice.cancelListening}
+            onStopSpeaking={voice.stopSpeaking}
+          />
+
+          {/* Voice & Text Chat Input Bar */}
+          <div className="p-3 sm:p-4 border-t border-slate-200/70 bg-gradient-to-b from-slate-50/60 to-white space-y-2.5">
+            <VoiceAssistantControls
+              voiceState={voice.voiceState}
+              sttSupported={voice.sttSupported}
+              ttsSupported={voice.ttsSupported}
+              voices={voice.voices}
+              selectedVoiceURI={voice.selectedVoiceURI}
+              speechRate={voice.speechRate}
+              isMuted={voice.isMuted}
+              onToggleListening={voice.toggleListening}
+              onStopSpeaking={voice.stopSpeaking}
+              onToggleMute={voice.toggleMute}
+              onVoiceChange={voice.updateVoiceURI}
+              onRateChange={voice.updateSpeechRate}
             />
-            <button
-              type="submit"
-              disabled={chatLoading || !inputMessage.trim()}
-              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition disabled:opacity-50 flex items-center gap-1.5 shadow-xs"
+
+            <form
+              onSubmit={handleSendMessage}
+              className={`flex items-center gap-2 p-1.5 rounded-2xl bg-white border transition-all shadow-2xs ${
+                voice.voiceState === 'listening'
+                  ? 'border-indigo-400 ring-2 ring-indigo-100'
+                  : 'border-slate-200 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-100'
+              }`}
             >
-              <span>Send</span>
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          </form>
+              <input
+                type="text"
+                value={inputMessage}
+                onChange={(e) => setInputMessage(e.target.value)}
+                placeholder={
+                  voice.voiceState === 'listening'
+                    ? 'Listening... speak or edit your message and press Send'
+                    : 'Ask about your workout split, macros, progressive overload...'
+                }
+                className="flex-1 min-h-[44px] px-3 py-2 text-xs sm:text-sm bg-transparent focus:outline-none text-slate-800 placeholder:text-slate-400"
+              />
+              <button
+                type="submit"
+                disabled={chatLoading || !inputMessage.trim()}
+                className="min-h-[44px] px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition disabled:opacity-45 flex items-center gap-1.5 shadow-xs shrink-0"
+              >
+                <span>Send</span>
+                <Send className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
         </div>
       )}
 

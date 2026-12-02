@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import WorkoutPlan from '@/models/WorkoutPlan';
+import WorkoutSession from '@/models/WorkoutSession';
+import { getTodayDate, getDayName } from '@/lib/utils';
 import { workoutPlanSchema } from '@/lib/validations';
 
 export const dynamic = 'force-dynamic';
@@ -58,6 +60,47 @@ export async function POST(req: Request) {
       isActive: true,
       createdBy: validated.data.createdBy || 'user',
     });
+
+    // Sync today's uncompleted workout session (if one was already initialized)
+    // so edited exercises immediately appear in the workout session.
+    const todayStr = getTodayDate();
+    const startOfDay = new Date(todayStr);
+    startOfDay.setUTCHours(0, 0, 0, 0);
+    const endOfDay = new Date(todayStr);
+    endOfDay.setUTCHours(23, 59, 59, 999);
+    const todayName = getDayName(new Date(todayStr));
+
+    const existingTodaySession = await WorkoutSession.findOne({
+      userId: user.id,
+      date: { $gte: startOfDay, $lte: endOfDay },
+      isCompleted: false,
+    });
+
+    if (existingTodaySession) {
+      const scheduledDay = validated.data.days.find(
+        (d) => d.dayName.toLowerCase() === todayName.toLowerCase()
+      );
+      if (!scheduledDay || scheduledDay.isRestDay) {
+        await WorkoutSession.deleteOne({ _id: existingTodaySession._id });
+      } else {
+        existingTodaySession.workoutPlanId = newPlan._id;
+        existingTodaySession.dayName = scheduledDay.dayName;
+        existingTodaySession.workoutName = scheduledDay.name;
+        existingTodaySession.exercises = scheduledDay.exercises.map((ex) => ({
+          exerciseName: ex.name,
+          muscleGroup: ex.muscleGroup,
+          isCompleted: false,
+          sets: Array.from({ length: ex.sets || 3 }).map((_, i) => ({
+            setNumber: i + 1,
+            targetReps: ex.reps || '8-12',
+            actualReps: undefined,
+            weight: undefined,
+            isCompleted: false,
+          })),
+        })) as any;
+        await existingTodaySession.save();
+      }
+    }
 
     return NextResponse.json({
       success: true,

@@ -33,6 +33,8 @@ export default function DashboardHeader() {
         return 'Performance Analytics';
       case '/dashboard/ai-assistant':
         return 'AI Coach & Plan Builder';
+      case '/dashboard/chat':
+        return 'Community Chat';
       case '/dashboard/profile':
         return 'Fitness Profile & Targets';
       case '/dashboard/settings':
@@ -49,6 +51,7 @@ export default function DashboardHeader() {
     { name: 'Active Session', href: '/dashboard/workout-session' },
     { name: 'Progress', href: '/dashboard/progress' },
     { name: 'AI Coach', href: '/dashboard/ai-assistant' },
+    { name: 'Community Chat', href: '/dashboard/chat' },
     { name: 'Profile', href: '/dashboard/profile' },
   ];
 

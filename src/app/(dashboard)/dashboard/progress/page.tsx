@@ -6,11 +6,9 @@ import {
   TrendingUp,
   Award,
   Calendar,
-  CheckCircle2,
   RefreshCw,
-  Dumbbell,
-  Clock,
   Zap,
+  Activity,
 } from 'lucide-react';
 import { formatDate } from '@/lib/utils';
 import { getCached, setCached } from '@/lib/client-cache';
@@ -20,9 +18,15 @@ const ExerciseProgressChart = dynamic(
   () => import('@/components/charts/ExerciseProgressChart'),
   {
     ssr: false,
-    loading: () => (
-      <div className="h-72 w-full rounded-xl bg-slate-100 animate-pulse" />
-    ),
+    loading: () => <div className="h-72 w-full rounded-xl bg-slate-100 animate-pulse" />,
+  }
+);
+
+const SessionProgressChart = dynamic(
+  () => import('@/components/charts/SessionProgressChart'),
+  {
+    ssr: false,
+    loading: () => <div className="h-72 w-full rounded-xl bg-slate-100 animate-pulse" />,
   }
 );
 
@@ -39,6 +43,19 @@ interface HistoryResponse {
     bestWeight: number;
     totalVolume: number;
   }>;
+  sessionProgression: Array<{
+    date: string;
+    workoutName: string;
+    dayName: string;
+    totalVolume: number;
+    completedSets: number;
+    completedExercises: number;
+    totalExercises: number;
+    caloriesBurned: number;
+    duration: number;
+  }>;
+  availableExercises: string[];
+  activeExercise?: string;
   pagination?: {
     page: number;
     limit: number;
@@ -47,15 +64,16 @@ interface HistoryResponse {
 }
 
 export default function ProgressPage() {
-  const [selectedExercise, setSelectedExercise] = useState('Barbell Bench Press');
+  const [selectedExercise, setSelectedExercise] = useState('');
+  const [sessionMetric, setSessionMetric] = useState<'totalVolume' | 'completedSets' | 'caloriesBurned'>('totalVolume');
   const [page, setPage] = useState(1);
   const [loadingMore, setLoadingMore] = useState(false);
   const [data, setData] = useState<HistoryResponse | null>(() => {
-    const cached = getCached<HistoryResponse>('workout-history-Barbell Bench Press', 60000);
+    const cached = getCached<HistoryResponse>('workout-history-default', 60000);
     return cached ? cached.data : null;
   });
   const [loading, setLoading] = useState<boolean>(() => {
-    const cached = getCached<HistoryResponse>('workout-history-Barbell Bench Press', 60000);
+    const cached = getCached<HistoryResponse>('workout-history-default', 60000);
     return !cached;
   });
 
@@ -69,8 +87,11 @@ export default function ProgressPage() {
       const json = await res.json();
       if (json.success) {
         if (pageNum === 1) {
-          setCached(`workout-history-${exerciseName}`, json.data);
+          setCached(`workout-history-${exerciseName || 'default'}`, json.data);
           setData(json.data);
+          if (!exerciseName && json.data.activeExercise) {
+            setSelectedExercise(json.data.activeExercise);
+          }
         } else {
           setData((prev) =>
             prev
@@ -91,7 +112,8 @@ export default function ProgressPage() {
   };
 
   useEffect(() => {
-    const cached = getCached<HistoryResponse>(`workout-history-${selectedExercise}`, 60000);
+    const cacheKey = `workout-history-${selectedExercise || 'default'}`;
+    const cached = getCached<HistoryResponse>(cacheKey, 60000);
     if (cached) {
       setData(cached.data);
       setLoading(false);
@@ -110,6 +132,9 @@ export default function ProgressPage() {
     );
   }
 
+  const availableExercises = data?.availableExercises || [];
+  const activeExerciseLabel = selectedExercise || data?.activeExercise || 'Selected Exercise';
+
   return (
     <div className="space-y-6">
       {/* Overview Banner */}
@@ -117,34 +142,106 @@ export default function ProgressPage() {
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              Progress & Performance Analytics
+              Progress &amp; Performance Analytics
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Visualize your progressive overload, personal records, and workout consistency.
+              Track full workout sessions, progressive overload, and personal records in graph form.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Whole Workout Session Progression Graph */}
+      <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Workout Session Progress
+              </h2>
+              <p className="text-xs text-slate-400">
+                Every completed workout session recorded over time
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+            {(
+              [
+                { key: 'totalVolume', label: 'Volume (kg)' },
+                { key: 'completedSets', label: 'Sets' },
+                { key: 'caloriesBurned', label: 'Calories' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setSessionMetric(opt.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                  sessionMetric === opt.key
+                    ? 'bg-white text-emerald-700 shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="h-72 w-full">
+          {data?.sessionProgression && data.sessionProgression.length > 0 ? (
+            <SessionProgressChart data={data.sessionProgression} metric={sessionMetric} />
+          ) : (
+            <div className="h-full flex flex-col items-center justify-center text-slate-400 text-center">
+              <Activity className="w-8 h-8 mb-2 text-slate-300" />
+              <p className="text-sm font-semibold">No completed workout sessions yet</p>
+              <p className="text-xs text-slate-400 mt-1">
+                Complete a workout session and tap &quot;Finish Workout&quot; to plot your session progress graph.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Per-Exercise Progression Line Chart */}
+      <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              Exercise Progression — {activeExerciseLabel}
+            </h2>
+            <p className="text-xs text-slate-400">
+              Heaviest set (kg) &amp; total exercise volume over time
             </p>
           </div>
 
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-slate-500">Exercise:</span>
-            <input
-              type="text"
-              value={selectedExercise}
-              onChange={(e) => setSelectedExercise(e.target.value)}
-              placeholder="e.g. Barbell Bench Press"
-              className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Progression Line Chart */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
-              Strength Progression — {selectedExercise}
-            </h2>
-            <p className="text-xs text-slate-400">Heaviest successful set (kg) over time</p>
+            {availableExercises.length > 0 ? (
+              <select
+                value={selectedExercise || data?.activeExercise || ''}
+                onChange={(e) => setSelectedExercise(e.target.value)}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
+              >
+                {availableExercises.map((ex) => (
+                  <option key={ex} value={ex}>
+                    {ex}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                value={selectedExercise}
+                onChange={(e) => setSelectedExercise(e.target.value)}
+                placeholder="e.g. Barbell Bench Press"
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
+              />
+            )}
           </div>
         </div>
 
@@ -154,7 +251,9 @@ export default function ProgressPage() {
           ) : (
             <div className="h-full flex flex-col items-center justify-center text-slate-400 text-center">
               <TrendingUp className="w-8 h-8 mb-2 text-slate-300" />
-              <p className="text-sm font-semibold">No logged sets for {selectedExercise} yet</p>
+              <p className="text-sm font-semibold">
+                No logged sets for {activeExerciseLabel} yet
+              </p>
               <p className="text-xs text-slate-400 mt-1">
                 Log completed workouts in your live session to plot your strength progression curves.
               </p>
@@ -163,7 +262,6 @@ export default function ProgressPage() {
         </div>
       </div>
 
-      {/* Personal Records & Recent Workout Logs Grid */}
       {/* Personal Records & Session History (Lazy-loaded on viewport entry) */}
       <LazySection
         fallback={
@@ -189,7 +287,12 @@ export default function ProgressPage() {
           {data?.personalRecords && data.personalRecords.length > 0 ? (
             <div className="divide-y divide-slate-100">
               {data.personalRecords.map((pr) => (
-                <div key={pr._id} className="py-3 flex items-center justify-between">
+                <button
+                  key={pr._id}
+                  type="button"
+                  onClick={() => setSelectedExercise(pr._id)}
+                  className="w-full text-left py-3 flex items-center justify-between hover:bg-slate-50 rounded-lg px-2 transition"
+                >
                   <div className="flex items-center gap-3">
                     <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold text-xs">
                       <Zap className="w-3.5 h-3.5" />
@@ -208,7 +311,7 @@ export default function ProgressPage() {
                       <span className="text-xs text-slate-400 ml-1">× {pr.bestReps} reps</span>
                     )}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           ) : (
@@ -247,6 +350,7 @@ export default function ProgressPage() {
                       <p className="text-xs font-bold text-slate-900">{s.workoutName}</p>
                       <p className="text-[11px] text-slate-500">
                         {s.dayName} • {formatDate(s.date)}
+                        {s.exerciseCount ? ` • ${s.exerciseCount} exercises` : ''}
                       </p>
                     </div>
                   </div>

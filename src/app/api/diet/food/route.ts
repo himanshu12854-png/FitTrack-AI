@@ -96,7 +96,7 @@ const editFoodSchema = z.object({
   carbs: z.number().min(0),
   fats: z.number().min(0),
   servingSize: z.string().optional(),
-  servingQuantity: z.number().min(0.1),
+  servingQuantity: z.number().min(0.01),
 });
 
 // PUT: Update an existing food item

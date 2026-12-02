@@ -4,6 +4,7 @@ import type { NextAuthConfig } from 'next-auth';
 // import database or password-hashing code.
 const authConfig = {
   providers: [],
+  secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
   // Netlify forwards requests through its own host/proxy layer. Explicitly
   // trust that host so Auth.js can serve sign-in and session endpoints.
   trustHost: true,
@@ -15,15 +16,23 @@ const authConfig = {
     strategy: 'jwt',
   },
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       if (user) {
         token.id = user.id;
+        token.username = (user as { username?: string | null }).username || null;
+        token.role = (user as { role?: string }).role || 'user';
+      }
+      if (trigger === 'update' && session?.username) {
+        token.username = session.username;
       }
       return token;
     },
     async session({ session, token }) {
       if (session.user && token?.id) {
         session.user.id = token.id as string;
+        (session.user as { username?: string | null }).username =
+          (token.username as string | null) ?? null;
+        (session.user as { role?: string }).role = (token.role as string) || 'user';
       }
       return session;
     },

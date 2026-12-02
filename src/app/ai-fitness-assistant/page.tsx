@@ -15,7 +15,7 @@ import {
 import { constructMetadata, generateBreadcrumbSchema } from '@/lib/seo';
 
 export const metadata: Metadata = constructMetadata({
-  title: 'AI Fitness Assistant & Plan Builder — Powered by Gemini AI',
+  title: 'AI Fitness Assistant & Plan Builder',
   description:
     'Chat with an intelligent fitness coach that analyzes your real biometric data, workout splits, and daily nutrition. Generate structured workout and diet plans safely.',
   canonical: '/ai-fitness-assistant',
@@ -23,7 +23,7 @@ export const metadata: Metadata = constructMetadata({
     'AI fitness assistant',
     'AI workout generator',
     'AI diet plan builder',
-    'Gemini AI fitness',
+    'AI fitness coach',
     'smart workout coach',
     'personalized fitness plan AI',
   ],
@@ -54,7 +54,7 @@ export default function AIFitnessAssistantPublicPage() {
               An AI Fitness Coach That Actually Knows Your Data
             </h1>
             <p className="text-base text-slate-600 leading-relaxed max-w-2xl mx-auto">
-              Generic chatbots give generic fitness advice. FitTrack AI integrates Google Gemini directly into your database context, delivering safe, personalized guidance based on your real training and diet history.
+              Generic chatbots give generic fitness advice. FitTrack AI connects your AI coach directly to your training and nutrition context, delivering safe, personalized guidance based on your real workout and diet history.
             </p>
             <div className="pt-2">
               <Link
@@ -112,7 +112,7 @@ export default function AIFitnessAssistantPublicPage() {
                 },
                 {
                   step: '2. Structured JSON Generation',
-                  desc: 'Gemini returns a schema-validated 7-day workout split and daily macronutrient guidelines with sample meal plans.',
+                  desc: 'FitTrack AI returns a schema-validated 7-day workout split and daily macronutrient guidelines with sample meal plans.',
                 },
                 {
                   step: '3. Interactive Visual Preview',

@@ -146,7 +146,7 @@ export default function WorkoutPlannerPublicPage() {
           <div className="p-8 rounded-2xl bg-slate-900 text-white flex flex-col sm:flex-row items-center justify-between gap-4">
             <div>
               <h3 className="text-lg font-bold">Want AI to design your custom routine?</h3>
-              <p className="text-xs text-slate-400 mt-1">Our Gemini-powered assistant can formulate a tailored split in seconds.</p>
+              <p className="text-xs text-slate-400 mt-1">Our AI fitness assistant can formulate a tailored split in seconds.</p>
             </div>
             <Link
               href="/ai-fitness-assistant"

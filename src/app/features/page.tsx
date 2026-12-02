@@ -21,7 +21,7 @@ import { constructMetadata, generateBreadcrumbSchema } from '@/lib/seo';
 export const metadata: Metadata = constructMetadata({
   title: 'Features & Architecture — Calorie, Gym & AI System',
   description:
-    'Explore the full suite of FitTrack AI features: dynamic calorie logging, custom gym workout splits, progressive overload analytics, and secure Gemini AI coaching.',
+    'Explore the full suite of FitTrack AI features: dynamic calorie logging, custom gym workout splits, progressive overload analytics, and personalized AI coaching.',
   canonical: '/features',
 });
 
@@ -84,7 +84,7 @@ export default function FeaturesPage() {
               },
               {
                 icon: Sparkles,
-                title: 'Gemini AI Fitness Coach',
+                title: 'AI Fitness Coach',
                 desc: 'Discuss plateaus and nutrition questions with our AI assistant, which accesses your active workout splits and logged meals through secure backend routes.',
               },
               {

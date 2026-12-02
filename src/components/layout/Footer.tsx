@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { Activity, Heart, Shield, Sparkles } from 'lucide-react';
+import { Activity, Heart, Shield } from 'lucide-react';
+import MotivationalQuote from '@/components/ui/MotivationalQuote';
 
 export default function Footer() {
   return (
@@ -21,10 +22,7 @@ export default function Footer() {
             <p className="text-sm text-slate-400 leading-relaxed">
               Your intelligent companion for nutrition tracking, custom workout splits, progressive overload, and AI-powered fitness programming.
             </p>
-            <div className="flex items-center gap-2 text-xs text-emerald-400 bg-emerald-950/60 border border-emerald-800/60 px-3 py-1.5 rounded-full w-fit">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Powered by Google Gemini</span>
-            </div>
+            <MotivationalQuote variant="dark" />
           </div>
 
           {/* Solutions */}

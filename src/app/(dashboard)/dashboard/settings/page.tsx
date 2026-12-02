@@ -1,12 +1,34 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Settings, Lock, Globe, Save, CheckCircle2, RefreshCw } from 'lucide-react';
 import { useSession } from 'next-auth/react';
 
 export default function SettingsPage() {
   const { data: session } = useSession();
   const [name, setName] = useState(session?.user?.name || '');
+  const [username, setUsername] = useState(
+    (session?.user as { username?: string | null } | undefined)?.username || ''
+  );
+
+  useEffect(() => {
+    if (session?.user?.name && !name) {
+      setName(session.user.name);
+    }
+    const sessionUsername = (session?.user as { username?: string | null } | undefined)?.username;
+    if (sessionUsername) {
+      setUsername(sessionUsername);
+      return;
+    }
+    fetch('/api/user/username', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && json.data?.username) {
+          setUsername(json.data.username);
+        }
+      })
+      .catch(() => {});
+  }, [session?.user]);
   const [timezone, setTimezone] = useState('UTC');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -101,6 +123,19 @@ export default function SettingsPage() {
               />
               <span className="text-[10px] text-slate-400 mt-0.5 block">
                 Email address is permanently linked to your account.
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+              <input
+                type="text"
+                disabled
+                value={username ? `@${username}` : 'Not set'}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-600 font-medium cursor-not-allowed"
+              />
+              <span className="text-[10px] text-slate-400 mt-0.5 block">
+                Your unique handle used for searching and chat.
               </span>
             </div>
           </div>

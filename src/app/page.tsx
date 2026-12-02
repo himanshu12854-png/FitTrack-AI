@@ -67,7 +67,7 @@ export default function HomePage() {
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Daily automatic calorie reset
               </span>
               <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Gemini-powered intelligence
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Personalized AI coaching
               </span>
             </div>
           </div>
@@ -142,7 +142,7 @@ export default function HomePage() {
                     <BrainCircuit className="w-6 h-6" />
                   </div>
                   <h3 className="text-xl font-bold text-slate-900 mb-2">
-                    Gemini AI Fitness Assistant
+                    AI Fitness Assistant
                   </h3>
                   <p className="text-sm text-slate-600 leading-relaxed">
                     Chat with an AI coach that accesses your live diet and training splits. Generate structured 7-day workout and diet proposals, review them interactively, and apply with one click.
@@ -217,7 +217,7 @@ export default function HomePage() {
               Ready to take complete control of your fitness?
             </h2>
             <p className="mt-4 text-emerald-100 max-w-xl mx-auto text-sm sm:text-base leading-relaxed">
-              Join thousands of dedicated athletes and fitness enthusiasts who track their calories, routines, and progressive overload with FitTrack AI.
+              Track your daily calories, custom workout routines, and progressive overload in one place with FitTrack AI.
             </p>
             <div className="mt-8 flex justify-center gap-3">
               <Link

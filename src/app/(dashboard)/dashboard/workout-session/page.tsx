@@ -171,6 +171,34 @@ export default function WorkoutSessionPage() {
     setSession({ ...session, exercises: updatedExercises });
   };
 
+  const handleAddExerciseToSession = () => {
+    if (!session) return;
+    const newExercise: ISessionExercise = {
+      exerciseName: 'New Exercise',
+      muscleGroup: 'General',
+      isCompleted: false,
+      sets: [
+        { setNumber: 1, targetReps: '8-12', actualReps: undefined, weight: undefined, isCompleted: false },
+        { setNumber: 2, targetReps: '8-12', actualReps: undefined, weight: undefined, isCompleted: false },
+        { setNumber: 3, targetReps: '8-12', actualReps: undefined, weight: undefined, isCompleted: false },
+      ],
+    };
+    setSession({
+      ...session,
+      exercises: [...session.exercises, newExercise],
+    });
+  };
+
+  const handleRenameExercise = (exIndex: number, newName: string) => {
+    if (!session) return;
+    const updatedExercises = [...session.exercises];
+    updatedExercises[exIndex] = {
+      ...updatedExercises[exIndex],
+      exerciseName: newName,
+    };
+    setSession({ ...session, exercises: updatedExercises });
+  };
+
   const handleDeleteExercise = (exIndex: number) => {
     if (!session) return;
 
@@ -377,6 +405,16 @@ export default function WorkoutSessionPage() {
           </div>
 
           <button
+            type="button"
+            onClick={handleAddExerciseToSession}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Add Exercise</span>
+          </button>
+
+          <button
             onClick={() => handleSaveSession(false)}
             disabled={saving}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
@@ -415,14 +453,20 @@ export default function WorkoutSessionPage() {
           </div>
         ) : session.exercises.map((exercise, exIndex) => (
           <div
-            key={`${exercise.exerciseName}-${exIndex}`}
+            key={exIndex}
             className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden"
           >
             <div className="p-4 bg-slate-50/60 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">{exercise.exerciseName}</h3>
+              <div className="flex-1 min-w-0">
+                <input
+                  type="text"
+                  value={exercise.exerciseName}
+                  onChange={(e) => handleRenameExercise(exIndex, e.target.value)}
+                  className="text-base font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-emerald-600 focus:outline-none w-full"
+                  aria-label="Exercise name"
+                />
                 {exercise.muscleGroup && (
-                  <span className="text-xs font-medium text-slate-500">
+                  <span className="text-xs font-medium text-slate-500 block mt-0.5">
                     Target: {exercise.muscleGroup}
                   </span>
                 )}

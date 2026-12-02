@@ -43,7 +43,7 @@ export default function PrivacyPolicyPage() {
 
             <h2 className="text-base font-bold text-slate-900">2. How We Use Your Data</h2>
             <p>
-              Your data is utilized strictly to provide personalized caloric calculations, macro tracking, workout planning, and contextual AI coaching via Google Gemini. Every database query involving your private data is scoped to your authenticated account ID.
+              Your data is utilized strictly to provide personalized caloric calculations, macro tracking, workout planning, and contextual AI coaching. Every database query involving your private data is scoped to your authenticated account ID.
             </p>
 
             <h2 className="text-base font-bold text-slate-900">3. Artificial Intelligence & Third-Party APIs</h2>

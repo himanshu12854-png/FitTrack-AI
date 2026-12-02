@@ -31,6 +31,11 @@ export default function ProfilePage() {
     fatsTarget: 70,
     timezone: 'UTC',
   });
+  const [accountUser, setAccountUser] = useState<{
+    name?: string;
+    username?: string | null;
+    email?: string;
+  } | null>(null);
   const [loading, setLoading] = useState<boolean>(() => {
     const cached = getCached<Partial<IUserFitnessProfile>>('user-profile', 60000);
     return !cached;
@@ -49,6 +54,9 @@ export default function ProfilePage() {
         if (!cached) setLoading(true);
         const res = await fetch('/api/user/profile');
         const json = await res.json();
+        if (json.success && json.data.user) {
+          setAccountUser(json.data.user);
+        }
         if (json.success && json.data.profile) {
           setCached('user-profile', json.data.profile);
           setProfile(json.data.profile);
@@ -151,13 +159,38 @@ export default function ProfilePage() {
       transition={{ duration: 0.3, ease: 'easeOut' }}
       className="max-w-4xl mx-auto space-y-6"
     >
-      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs">
-        <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-          Fitness Profile &amp; Nutrition Targets
-        </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
-          These biometric parameters configure your daily calorie targets, macronutrient calculations, and AI fitness guidance.
-        </p>
+      <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs space-y-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            Fitness Profile &amp; Nutrition Targets
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            These biometric parameters configure your daily calorie targets, macronutrient calculations, and AI fitness guidance.
+          </p>
+        </div>
+
+        {accountUser && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-[11px] font-medium text-slate-400 block">Name</span>
+              <span className="text-sm font-semibold text-slate-900">
+                {accountUser.name || '—'}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-[11px] font-medium text-slate-400 block">Username</span>
+              <span className="text-sm font-semibold text-emerald-700">
+                {accountUser.username ? `@${accountUser.username}` : 'Not set'}
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
+              <span className="text-[11px] font-medium text-slate-400 block">Email</span>
+              <span className="text-sm font-semibold text-slate-900 truncate block">
+                {accountUser.email || '—'}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">

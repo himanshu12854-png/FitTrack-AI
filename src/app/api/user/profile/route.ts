@@ -13,7 +13,7 @@ export async function GET() {
     await connectDB();
 
     const [user, profile] = await Promise.all([
-      User.findById(sessionUser.id).select('name email image createdAt').lean(),
+      User.findById(sessionUser.id).select('name username email role image createdAt').lean(),
       UserFitnessProfile.findOne({ userId: sessionUser.id }).lean(),
     ]);
 

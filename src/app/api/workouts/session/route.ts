@@ -169,9 +169,7 @@ export async function POST(req: Request) {
 
     if (isCompleted) {
       for (const exercise of exercises) {
-        const completedSets = exercise.sets.filter(
-          (set) => set.isCompleted && (set.weight || 0) > 0
-        );
+        const completedSets = exercise.sets.filter((set) => set.isCompleted);
         if (completedSets.length === 0) continue;
 
         const key = exercise.exerciseName.trim().toLocaleLowerCase();
@@ -188,7 +186,7 @@ export async function POST(req: Request) {
           const reps = set.actualReps || 0;
           summary.totalSets += 1;
           summary.totalVolume += weight * reps;
-          if (weight > summary.maxWeight) {
+          if (weight > summary.maxWeight || (summary.maxWeight === 0 && reps > summary.maxRepsAtBest)) {
             summary.maxWeight = weight;
             summary.maxRepsAtBest = reps;
           }

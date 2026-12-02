@@ -77,7 +77,7 @@ export default function CaloriesPage() {
   const [carbs, setCarbs] = useState<number | ''>('');
   const [fats, setFats] = useState<number | ''>('');
   const [servingSize, setServingSize] = useState('1 serving');
-  const [servingQuantity, setServingQuantity] = useState(1);
+  const [servingQuantity, setServingQuantity] = useState<number | ''>(1);
   const [micronutrients, setMicronutrients] = useState<IMicronutrients | undefined>(undefined);
   const [nutrientSource, setNutrientSource] = useState<NutrientSource>('Manual');
   const [isEstimate, setIsEstimate] = useState(false);
@@ -228,6 +228,11 @@ export default function CaloriesPage() {
   const handleSaveFood = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || calories === '') return;
+    const qty = Number(servingQuantity || 1);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      toast({ title: 'Invalid quantity', description: 'Serving quantity must be greater than 0', variant: 'error' });
+      return;
+    }
 
     try {
       setSubmitting(true);
@@ -952,10 +957,11 @@ export default function CaloriesPage() {
                     </label>
                     <input
                       type="number"
-                      step="0.1"
-                      min="0.1"
+                      step="any"
+                      min="0.01"
+                      required
                       value={servingQuantity}
-                      onChange={(e) => setServingQuantity(parseFloat(e.target.value) || 1)}
+                      onChange={(e) => setServingQuantity(e.target.value === '' ? '' : Number(e.target.value))}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
@@ -968,6 +974,7 @@ export default function CaloriesPage() {
                     </label>
                     <input
                       type="number"
+                      step="any"
                       required
                       min="0"
                       placeholder="250"
@@ -982,6 +989,7 @@ export default function CaloriesPage() {
                     </label>
                     <input
                       type="number"
+                      step="any"
                       min="0"
                       placeholder="30"
                       value={protein}
@@ -995,6 +1003,7 @@ export default function CaloriesPage() {
                     </label>
                     <input
                       type="number"
+                      step="any"
                       min="0"
                       placeholder="0"
                       value={carbs}
@@ -1008,6 +1017,7 @@ export default function CaloriesPage() {
                     </label>
                     <input
                       type="number"
+                      step="any"
                       min="0"
                       placeholder="5"
                       value={fats}

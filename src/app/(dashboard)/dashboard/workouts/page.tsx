@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { IWorkoutPlan, IWorkoutDay, IExercise } from '@/types';
-import { getCached, setCached } from '@/lib/client-cache';
+import { getCached, setCached, invalidateCachePrefix } from '@/lib/client-cache';
 
 const PRESET_SPLITS = [
   {
@@ -208,7 +208,7 @@ export default function WorkoutPlannerPage() {
   const handleAddExercise = (dayIndex: number) => {
     if (!plan?.days) return;
     const updatedDays = [...plan.days];
-    const exercises = updatedDays[dayIndex].exercises || [];
+    const exercises = [...(updatedDays[dayIndex].exercises || [])];
     exercises.push({
       name: 'New Exercise',
       muscleGroup: 'Chest',
@@ -217,14 +217,17 @@ export default function WorkoutPlannerPage() {
       restSeconds: 60,
       order: exercises.length,
     });
-    updatedDays[dayIndex].exercises = exercises;
+    updatedDays[dayIndex] = { ...updatedDays[dayIndex], exercises };
     setPlan({ ...plan, days: updatedDays });
   };
 
   const handleRemoveExercise = (dayIndex: number, exIndex: number) => {
     if (!plan?.days) return;
     const updatedDays = [...plan.days];
-    updatedDays[dayIndex].exercises.splice(exIndex, 1);
+    updatedDays[dayIndex] = {
+      ...updatedDays[dayIndex],
+      exercises: updatedDays[dayIndex].exercises.filter((_, idx) => idx !== exIndex),
+    };
     setPlan({ ...plan, days: updatedDays });
   };
 
@@ -236,10 +239,12 @@ export default function WorkoutPlannerPage() {
   ) => {
     if (!plan?.days) return;
     const updatedDays = [...plan.days];
-    updatedDays[dayIndex].exercises[exIndex] = {
-      ...updatedDays[dayIndex].exercises[exIndex],
+    const exercises = [...updatedDays[dayIndex].exercises];
+    exercises[exIndex] = {
+      ...exercises[exIndex],
       [field]: value,
     };
+    updatedDays[dayIndex] = { ...updatedDays[dayIndex], exercises };
     setPlan({ ...plan, days: updatedDays });
   };
 
@@ -265,6 +270,13 @@ export default function WorkoutPlannerPage() {
 
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to save workout plan');
+
+      if (json.data) {
+        setPlan(json.data);
+        setCached('workout-plan', json.data);
+      }
+      invalidateCachePrefix('workout-session');
+      invalidateCachePrefix('dashboard');
 
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3000);
