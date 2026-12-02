@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import WorkoutSession from '@/models/WorkoutSession';
+import WorkoutPlan from '@/models/WorkoutPlan';
 import ExerciseHistory from '@/models/ExerciseHistory';
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
 
     const userObjectId = new mongoose.Types.ObjectId(user.id);
 
-    const [recentSessionsRaw, allCompletedSessions, prs, availableExercises] = await Promise.all([
+    const [recentSessionsRaw, allCompletedSessions, prs, loggedExercises, activePlan, recentAnySessions] = await Promise.all([
       // 1. Recent completed workout sessions (paginated + projected)
       WorkoutSession.find({
         userId: user.id,
@@ -60,13 +61,51 @@ export async function GET(req: Request) {
 
       // 4. All distinct logged exercise names for the exercise selector
       ExerciseHistory.distinct('exerciseName', { userId: user.id }),
+
+      // 5. Active workout split exercises so newly added/edited split exercises appear immediately
+      WorkoutPlan.findOne({ userId: user.id, isActive: true })
+        .select('days.isRestDay days.exercises.name')
+        .lean(),
+
+      // 6. Recent workout sessions (including in-progress) for any newly added/renamed exercises
+      WorkoutSession.find({ userId: user.id })
+        .select('exercises.exerciseName')
+        .sort({ date: -1 })
+        .limit(20)
+        .lean(),
     ]);
 
-    const sortedExercises = [...availableExercises].sort((a, b) => a.localeCompare(b));
-    const targetExercise =
-      exerciseParam && sortedExercises.some((e) => e.toLowerCase() === exerciseParam.toLowerCase())
-        ? exerciseParam
-        : sortedExercises[0] || exerciseParam;
+    const exerciseMap = new Map<string, string>();
+    const registerExercise = (raw?: string | null) => {
+      const trimmed = typeof raw === 'string' ? raw.trim() : '';
+      if (!trimmed) return;
+      const key = trimmed.toLocaleLowerCase();
+      if (!exerciseMap.has(key)) {
+        exerciseMap.set(key, trimmed);
+      }
+    };
+
+    // Prioritize active split & recent session casing first, then historical logs
+    for (const day of activePlan?.days || []) {
+      if (day.isRestDay) continue;
+      for (const ex of day.exercises || []) {
+        registerExercise(ex.name);
+      }
+    }
+    for (const session of recentAnySessions || []) {
+      for (const ex of session.exercises || []) {
+        registerExercise(ex.exerciseName);
+      }
+    }
+    for (const name of loggedExercises || []) {
+      registerExercise(name);
+    }
+
+    const sortedExercises = [...exerciseMap.values()].sort((a, b) => a.localeCompare(b));
+    const matchedExercise = exerciseParam
+      ? exerciseMap.get(exerciseParam.toLocaleLowerCase())
+      : undefined;
+    const targetExercise = matchedExercise || sortedExercises[0] || exerciseParam;
 
     const progressionData = targetExercise
       ? await ExerciseHistory.find({

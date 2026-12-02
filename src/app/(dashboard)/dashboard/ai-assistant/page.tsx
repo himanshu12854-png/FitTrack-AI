@@ -202,6 +202,11 @@ export default function AIAssistantPage() {
       if (!res.ok) throw new Error(json.error || 'Failed to apply plan');
 
       invalidateCachePrefix('dashboard');
+      if (type === 'workout' || type === 'both') {
+        invalidateCachePrefix('workout-plan');
+        invalidateCachePrefix('workout-session');
+        invalidateCachePrefix('workout-history');
+      }
       if (type === 'diet' || type === 'both') {
         invalidateCachePrefix('diet-');
       }

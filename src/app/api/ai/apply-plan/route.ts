@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import WorkoutPlan from '@/models/WorkoutPlan';
 import UserFitnessProfile from '@/models/UserFitnessProfile';
+import { syncTodayWorkoutSession } from '@/lib/workout-sync';
 import { workoutPlanSchema } from '@/lib/validations';
 import { z } from 'zod';
 
@@ -51,6 +52,8 @@ export async function POST(req: Request) {
         isActive: true,
         createdBy: 'ai',
       });
+
+      await syncTodayWorkoutSession(user.id, updatedWorkout._id, workoutPlan.days as any);
     }
 
     // Apply Diet Plan

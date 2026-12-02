@@ -276,6 +276,7 @@ export default function WorkoutPlannerPage() {
         setCached('workout-plan', json.data);
       }
       invalidateCachePrefix('workout-session');
+      invalidateCachePrefix('workout-history');
       invalidateCachePrefix('dashboard');
 
       setSavedSuccess(true);
