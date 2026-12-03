@@ -1,6 +1,7 @@
 import FoodNutritionCache from '@/models/FoodNutritionCache';
 import type { IMicronutrients, NutrientSource } from '@/models/DietLog';
 import { geminiClient } from '@/lib/gemini';
+import { FOOD_CATALOG } from '@/lib/food-catalog';
 
 export interface NutritionLookupResult {
   displayName: string;
@@ -15,279 +16,51 @@ export interface NutritionLookupResult {
   isEstimate: boolean;
 }
 
-const BUILTIN_NUTRITION_DB: Array<
-  NutritionLookupResult & { keywords: string[] }
-> = [
-  {
-    displayName: 'Grilled Chicken Breast',
-    keywords: ['chicken breast', 'grilled chicken', 'chicken'],
-    servingSize: '100g',
-    calories: 165,
-    protein: 31,
-    carbs: 0,
-    fats: 3.6,
-    micronutrients: {
-      fiber_g: 0,
-      iron_mg: 1.04,
-      calcium_mg: 15,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 0.1,
-      vitaminB12_mcg: 0.34,
-      potassium_mg: 256,
-      sodium_mg: 74,
-    },
-    source: 'Built-in Nutrition DB',
+const BUILTIN_NUTRITION_DB = FOOD_CATALOG;
+
+function stripKeywords(item: (typeof BUILTIN_NUTRITION_DB)[number]): NutritionLookupResult {
+  return {
+    displayName: item.displayName,
+    servingSize: item.servingSize,
+    calories: item.calories,
+    protein: item.protein,
+    carbs: item.carbs,
+    fats: item.fats,
+    micronutrients: item.micronutrients,
+    source: item.source,
     isEstimate: false,
-  },
-  {
-    displayName: 'Whole Egg (Large)',
-    keywords: ['egg', 'eggs', 'boiled egg', 'scrambled egg'],
-    servingSize: '1 large (50g)',
-    calories: 72,
-    protein: 6.3,
-    carbs: 0.4,
-    fats: 4.8,
-    micronutrients: {
-      fiber_g: 0,
-      iron_mg: 0.88,
-      calcium_mg: 28,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 1.0,
-      vitaminB12_mcg: 0.45,
-      potassium_mg: 69,
-      sodium_mg: 71,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Rolled Oats (Dry)',
-    keywords: ['oatmeal', 'oats', 'rolled oats'],
-    servingSize: '1/2 cup (40g)',
-    calories: 150,
-    protein: 5.3,
-    carbs: 27,
-    fats: 2.7,
-    micronutrients: {
-      fiber_g: 4.0,
-      iron_mg: 1.7,
-      calcium_mg: 21,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 147,
-      sodium_mg: 2,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Greek Yogurt (Plain, Nonfat)',
-    keywords: ['greek yogurt', 'yogurt'],
-    servingSize: '170g',
-    calories: 100,
-    protein: 17,
-    carbs: 6,
-    fats: 0.7,
-    micronutrients: {
-      fiber_g: 0,
-      iron_mg: 0.1,
-      calcium_mg: 187,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 1.3,
-      potassium_mg: 240,
-      sodium_mg: 61,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Atlantic Salmon (Cooked)',
-    keywords: ['salmon', 'baked salmon', 'grilled salmon'],
-    servingSize: '100g',
-    calories: 206,
-    protein: 22,
-    carbs: 0,
-    fats: 12.4,
-    micronutrients: {
-      fiber_g: 0,
-      iron_mg: 0.34,
-      calcium_mg: 9,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 13.1,
-      vitaminB12_mcg: 2.8,
-      potassium_mg: 384,
-      sodium_mg: 59,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Banana (Medium)',
-    keywords: ['banana'],
-    servingSize: '1 medium (118g)',
-    calories: 105,
-    protein: 1.3,
-    carbs: 27,
-    fats: 0.4,
-    micronutrients: {
-      fiber_g: 3.1,
-      iron_mg: 0.31,
-      calcium_mg: 6,
-      vitaminC_mg: 10.3,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 422,
-      sodium_mg: 1,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Spinach (Raw)',
-    keywords: ['spinach'],
-    servingSize: '100g',
-    calories: 23,
-    protein: 2.9,
-    carbs: 3.6,
-    fats: 0.4,
-    micronutrients: {
-      fiber_g: 2.2,
-      iron_mg: 2.71,
-      calcium_mg: 99,
-      vitaminC_mg: 28.1,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 558,
-      sodium_mg: 79,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Brown Rice (Cooked)',
-    keywords: ['brown rice', 'rice', 'jasmine rice', 'white rice'],
-    servingSize: '1 cup (195g)',
-    calories: 218,
-    protein: 4.5,
-    carbs: 45.8,
-    fats: 1.6,
-    micronutrients: {
-      fiber_g: 3.5,
-      iron_mg: 1.0,
-      calcium_mg: 20,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 154,
-      sodium_mg: 2,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Broccoli (Steamed)',
-    keywords: ['broccoli'],
-    servingSize: '100g',
-    calories: 35,
-    protein: 2.4,
-    carbs: 7.2,
-    fats: 0.4,
-    micronutrients: {
-      fiber_g: 3.3,
-      iron_mg: 0.67,
-      calcium_mg: 40,
-      vitaminC_mg: 64.9,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 293,
-      sodium_mg: 41,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Almonds',
-    keywords: ['almonds', 'almond'],
-    servingSize: '28g (1 oz)',
-    calories: 164,
-    protein: 6.0,
-    carbs: 6.1,
-    fats: 14.2,
-    micronutrients: {
-      fiber_g: 3.5,
-      iron_mg: 1.05,
-      calcium_mg: 76,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 208,
-      sodium_mg: 0,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Sweet Potato (Baked)',
-    keywords: ['sweet potato', 'potato'],
-    servingSize: '150g',
-    calories: 135,
-    protein: 3.0,
-    carbs: 31.1,
-    fats: 0.2,
-    micronutrients: {
-      fiber_g: 4.9,
-      iron_mg: 1.04,
-      calcium_mg: 57,
-      vitaminC_mg: 29.4,
-      vitaminD_mcg: 0,
-      vitaminB12_mcg: 0,
-      potassium_mg: 713,
-      sodium_mg: 54,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-  {
-    displayName: 'Milk (Low-Fat 1%)',
-    keywords: ['milk', 'skim milk'],
-    servingSize: '1 cup (244g)',
-    calories: 102,
-    protein: 8.2,
-    carbs: 12.2,
-    fats: 2.4,
-    micronutrients: {
-      fiber_g: 0,
-      iron_mg: 0.07,
-      calcium_mg: 305,
-      vitaminC_mg: 0,
-      vitaminD_mcg: 2.9,
-      vitaminB12_mcg: 1.1,
-      potassium_mg: 366,
-      sodium_mg: 107,
-    },
-    source: 'Built-in Nutrition DB',
-    isEstimate: false,
-  },
-];
+  };
+}
+
+export function searchBuiltinFoods(query: string, limit = 12): NutritionLookupResult[] {
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length < 2) return [];
+
+  const exact: NutritionLookupResult[] = [];
+  const partial: NutritionLookupResult[] = [];
+
+  for (const item of BUILTIN_NUTRITION_DB) {
+    const nameLower = item.displayName.toLowerCase();
+    if (nameLower === normalized || item.keywords.some((kw) => kw === normalized)) {
+      exact.push(stripKeywords(item));
+    } else if (
+      nameLower.includes(normalized) ||
+      item.keywords.some((kw) => kw.includes(normalized) || normalized.includes(kw))
+    ) {
+      partial.push(stripKeywords(item));
+    }
+  }
+
+  return [...exact, ...partial].slice(0, limit);
+}
 
 function matchBuiltinFood(normalized: string): NutritionLookupResult | null {
   for (const item of BUILTIN_NUTRITION_DB) {
     if (
+      item.displayName.toLowerCase() === normalized ||
       item.keywords.some((kw) => normalized.includes(kw) || kw.includes(normalized))
     ) {
-      return {
-        displayName: item.displayName,
-        servingSize: item.servingSize,
-        calories: item.calories,
-        protein: item.protein,
-        carbs: item.carbs,
-        fats: item.fats,
-        micronutrients: item.micronutrients,
-        source: item.source,
-        isEstimate: false,
-      };
+      return stripKeywords(item);
     }
   }
   return null;

@@ -83,6 +83,21 @@ export default function CaloriesPage() {
   const [isEstimate, setIsEstimate] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupNoMatch, setLookupNoMatch] = useState(false);
+  const [foodSearchResults, setFoodSearchResults] = useState<
+    Array<{
+      displayName: string;
+      servingSize: string;
+      calories: number;
+      protein: number;
+      carbs: number;
+      fats: number;
+      micronutrients?: IMicronutrients;
+      source: NutrientSource;
+      isEstimate: boolean;
+    }>
+  >([]);
+  const [foodSearchLoading, setFoodSearchLoading] = useState(false);
+  const [foodSearchDone, setFoodSearchDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // AI Food Suggestions state
@@ -100,6 +115,42 @@ export default function CaloriesPage() {
   >([]);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [loggingSuggestion, setLoggingSuggestion] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isModalOpen) {
+      setFoodSearchResults([]);
+      setFoodSearchDone(false);
+      return;
+    }
+    const q = name.trim();
+    if (q.length < 2) {
+      setFoodSearchResults([]);
+      setFoodSearchDone(false);
+      setFoodSearchLoading(false);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        setFoodSearchLoading(true);
+        const res = await fetch(`/api/nutrition/lookup?mode=search&q=${encodeURIComponent(q)}`);
+        const json = await res.json();
+        if (res.ok && json.success && Array.isArray(json.data)) {
+          setFoodSearchResults(json.data);
+        } else {
+          setFoodSearchResults([]);
+        }
+        setFoodSearchDone(true);
+      } catch {
+        setFoodSearchResults([]);
+        setFoodSearchDone(true);
+      } finally {
+        setFoodSearchLoading(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [name, isModalOpen]);
 
   const fetchDietLog = useCallback(
     async (date: string, hasCache = false) => {
@@ -901,7 +952,7 @@ export default function CaloriesPage() {
                     <input
                       type="text"
                       required
-                      placeholder="e.g. Grilled Chicken Breast"
+                      placeholder="e.g. Roti, Dal Tadka, Paneer, Chicken Breast"
                       value={name}
                       onChange={(e) => {
                         setName(e.target.value);
@@ -913,11 +964,55 @@ export default function CaloriesPage() {
                       type="button"
                       onClick={() => handleLookupNutrition(false)}
                       disabled={lookupLoading}
-                      className="px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition shrink-0 disabled:opacity-50"
+                      className="min-h-[44px] px-3 py-2 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition shrink-0 disabled:opacity-50"
                     >
                       {lookupLoading ? 'Looking up...' : 'Lookup DB'}
                     </button>
                   </div>
+                  {name.trim().length >= 2 && (foodSearchLoading || foodSearchDone) && (
+                    <div className="mt-1.5 max-h-40 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-100">
+                      {foodSearchLoading ? (
+                        <div className="px-3 py-2 text-xs text-slate-500">Searching foods...</div>
+                      ) : foodSearchResults.length === 0 ? (
+                        <div className="px-3 py-2.5 text-xs text-slate-500">
+                          No foods found. Enter nutrition manually or tap Lookup DB.
+                        </div>
+                      ) : (
+                        foodSearchResults.map((item) => (
+                          <button
+                            key={item.displayName}
+                            type="button"
+                            onClick={() => {
+                              setName(item.displayName);
+                              setServingSize(item.servingSize);
+                              setCalories(item.calories);
+                              setProtein(item.protein);
+                              setCarbs(item.carbs);
+                              setFats(item.fats);
+                              setMicronutrients(item.micronutrients);
+                              setNutrientSource(item.source);
+                              setIsEstimate(item.isEstimate);
+                              setFoodSearchResults([]);
+                              setFoodSearchDone(false);
+                            }}
+                            className="w-full text-left px-3 py-2 hover:bg-emerald-50/80 transition flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 truncate">
+                                {item.displayName}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate">
+                                {item.servingSize} • P {item.protein}g • C {item.carbs}g • F {item.fats}g
+                              </p>
+                            </div>
+                            <span className="text-xs font-bold text-emerald-700 shrink-0">
+                              {item.calories} kcal
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
                   {lookupNoMatch && (
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-200">
                       <span>No DB match found.</span>

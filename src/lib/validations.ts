@@ -62,7 +62,11 @@ export const updateFoodEntrySchema = foodEntrySchema.partial().extend({
 });
 
 export const exerciseSchema = z.object({
-  name: z.string().min(1, 'Exercise name is required'),
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Exercise name must be at least 2 characters')
+    .max(100, 'Exercise name cannot exceed 100 characters'),
   muscleGroup: z.string().default('Full Body'),
   sets: z.number().int().min(1, 'Sets must be at least 1').max(20),
   reps: z.string().min(1, 'Reps format required (e.g. 8-12)'),
@@ -95,7 +99,11 @@ export const setRecordSchema = z.object({
 });
 
 export const sessionExerciseSchema = z.object({
-  exerciseName: z.string().min(1),
+  exerciseName: z
+    .string()
+    .trim()
+    .min(2, 'Exercise name must be at least 2 characters')
+    .max(100, 'Exercise name cannot exceed 100 characters'),
   muscleGroup: z.string().optional(),
   sets: z.array(setRecordSchema),
   isCompleted: z.boolean().default(false),

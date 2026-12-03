@@ -82,6 +82,7 @@ export async function GET(req: Request) {
     if (error.message === 'Unauthorized') {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    console.error('[api/chat/users] GET error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to load chat history' },
       { status: 500 }

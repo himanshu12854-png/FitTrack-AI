@@ -20,6 +20,7 @@ import {
   Shield,
   ShieldCheck,
   Target,
+  Trash2,
   User as UserIcon,
   Users,
   X,
@@ -103,6 +104,52 @@ function formatEnumLabel(val: string | null | undefined): string {
     .join(' ');
 }
 
+async function fetchWithTimeout(
+  url: string,
+  options: RequestInit = {},
+  timeoutMs = 15000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort('timeout'), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function ChatListSkeleton() {
+  return (
+    <div className="p-3 space-y-2.5" aria-label="Loading chats">
+      {[1, 2, 3, 4].map((n) => (
+        <div key={n} className="flex items-center gap-3 p-2 animate-pulse">
+          <div className="w-9 h-9 rounded-full bg-slate-200 shrink-0" />
+          <div className="flex-1 space-y-1.5 min-w-0">
+            <div className="h-3.5 bg-slate-200 rounded w-1/2" />
+            <div className="h-3 bg-slate-100 rounded w-3/4" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function MessagesSkeleton() {
+  return (
+    <div className="space-y-3 p-2" aria-label="Loading messages">
+      <div className="flex justify-start">
+        <div className="h-12 w-48 rounded-2xl bg-slate-200/80 animate-pulse" />
+      </div>
+      <div className="flex justify-end">
+        <div className="h-10 w-40 rounded-2xl bg-emerald-100 animate-pulse" />
+      </div>
+      <div className="flex justify-start">
+        <div className="h-14 w-56 rounded-2xl bg-slate-200/80 animate-pulse" />
+      </div>
+    </div>
+  );
+}
+
 export default function CommunityChatPage() {
   const { data: session } = useSession();
   const currentUserId = session?.user?.id || '';
@@ -142,6 +189,9 @@ export default function CommunityChatPage() {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [communitiesError, setCommunitiesError] = useState<string | null>(null);
+  const [threadError, setThreadError] = useState<string | null>(null);
 
   // Public Fitness Profile modal state
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -149,33 +199,46 @@ export default function CommunityChatPage() {
   const [viewedProfile, setViewedProfile] = useState<PublicFitnessProfile | null>(null);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const roomVersionRef = useRef<number | null>(null);
+  const lastMessageAtRef = useRef<string | null>(null);
+  const resetBackoffRef = useRef<(() => void) | null>(null);
 
   const loadChatHistory = useCallback(async (showSpinner = false) => {
     try {
-      if (showSpinner) setHistoryLoading(true);
-      const res = await fetch(`/api/chat/users?limit=${PAGE_SIZE}&offset=0`);
-      const json = await res.json();
-      if (json.success && Array.isArray(json.data)) {
-        setHistoryUsers((prev) => {
-          const loadedCount = Math.max(PAGE_SIZE, prev.length);
-          if (loadedCount <= PAGE_SIZE || showSpinner) {
-            return json.data;
-          }
-          // Refresh first page while preserving additional scrolled items
-          const freshIds = new Set(json.data.map((u: ChatUser) => u.id));
-          return [...json.data, ...prev.filter((u) => !freshIds.has(u.id))];
-        });
-        setHistoryHasMore((prevHasMore) =>
-          showSpinner ? Boolean(json.hasMore) : prevHasMore || Boolean(json.hasMore)
-        );
-        setSelectedUser((prev) => {
-          if (!prev) return null;
-          const refreshed = json.data.find((u: ChatUser) => u.id === prev.id);
-          return refreshed || prev;
-        });
+      if (showSpinner) {
+        setHistoryLoading(true);
+        setHistoryError(null);
       }
-    } catch {
-      if (showSpinner) setError('Could not load chat history.');
+      const res = await fetchWithTimeout(`/api/chat/users?limit=${PAGE_SIZE}&offset=0`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      setHistoryError(null);
+      setHistoryUsers((prev) => {
+        const loadedCount = Math.max(PAGE_SIZE, prev.length);
+        if (loadedCount <= PAGE_SIZE || showSpinner) {
+          return json.data;
+        }
+        // Refresh first page while preserving additional scrolled items
+        const freshIds = new Set(json.data.map((u: ChatUser) => u.id));
+        return [...json.data, ...prev.filter((u) => !freshIds.has(u.id))];
+      });
+      setHistoryHasMore((prevHasMore) =>
+        showSpinner ? Boolean(json.hasMore) : prevHasMore || Boolean(json.hasMore)
+      );
+      setSelectedUser((prev) => {
+        if (!prev) return null;
+        const refreshed = json.data.find((u: ChatUser) => u.id === prev.id);
+        return refreshed || prev;
+      });
+    } catch (err) {
+      if (showSpinner && process.env.NODE_ENV === 'development') {
+        console.warn('loadChatHistory failed:', err);
+      }
+      if (showSpinner) {
+        setHistoryError('Unable to load your chats right now.');
+      }
     } finally {
       if (showSpinner) setHistoryLoading(false);
     }
@@ -206,20 +269,30 @@ export default function CommunityChatPage() {
 
   const loadCommunities = useCallback(async (showSpinner = false) => {
     try {
-      if (showSpinner) setCommunitiesLoading(true);
-      const res = await fetch('/api/chat/communities');
-      const json = await res.json();
-      if (json.success && json.data) {
-        setJoinedCommunities(json.data.joined || []);
-        setDiscoverCommunities(json.data.discover || []);
-        setSelectedCommunity((prev) => {
-          if (!prev) return null;
-          const refreshed = (json.data.joined || []).find((c: Community) => c.id === prev.id);
-          return refreshed || null;
-        });
+      if (showSpinner) {
+        setCommunitiesLoading(true);
+        setCommunitiesError(null);
       }
-    } catch {
-      if (showSpinner) setError('Could not load communities.');
+      const res = await fetchWithTimeout('/api/chat/communities');
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.data) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+      setCommunitiesError(null);
+      setJoinedCommunities(json.data.joined || []);
+      setDiscoverCommunities(json.data.discover || []);
+      setSelectedCommunity((prev) => {
+        if (!prev) return null;
+        const refreshed = (json.data.joined || []).find((c: Community) => c.id === prev.id);
+        return refreshed || null;
+      });
+    } catch (err) {
+      if (showSpinner && process.env.NODE_ENV === 'development') {
+        console.warn('loadCommunities failed:', err);
+      }
+      if (showSpinner) {
+        setCommunitiesError('Unable to load communities right now.');
+      }
     } finally {
       if (showSpinner) setCommunitiesLoading(false);
     }
@@ -228,11 +301,24 @@ export default function CommunityChatPage() {
   useEffect(() => {
     void loadChatHistory(true);
     void loadCommunities(true);
-    const interval = setInterval(() => {
+
+    const tick = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void loadChatHistory(false);
       void loadCommunities(false);
-    }, 6000);
-    return () => clearInterval(interval);
+    };
+
+    const interval = setInterval(tick, 10_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [loadChatHistory, loadCommunities]);
 
   // Search users by username (first 10, then scroll for more)
@@ -302,79 +388,216 @@ export default function CommunityChatPage() {
     }
   };
 
-  const fetchPeerMessages = useCallback(async (peerId: string, showLoader = false) => {
+  const fetchPeerMessages = useCallback(async (peerId: string, showLoader = false): Promise<boolean> => {
     try {
-      if (showLoader) setMessagesLoading(true);
-      const res = await fetch(`/api/chat/messages?peerId=${encodeURIComponent(peerId)}`);
-      const json = await res.json();
-      if (json.success && json.data) {
-        const serverMessages: PeerMessage[] = (json.data.messages || []).map((m: PeerMessage) => ({
-          ...m,
-          status: 'sent' as const,
-        }));
-        setMessages((prev) => {
-          const failedLocal = prev.filter((m) => m.status === 'failed' || m.status === 'sending');
-          const serverIds = new Set(serverMessages.map((m) => m.id));
-          const remainingLocal = failedLocal.filter((m) => !serverIds.has(m.id));
-          return [...serverMessages, ...remainingLocal];
-        });
-        setIsBlockedByMe(Boolean(json.data.isBlockedByMe));
-        setHasBlockedMe(Boolean(json.data.hasBlockedMe));
-        setHistoryUsers((prev) =>
-          prev.map((u) => (u.id === peerId ? { ...u, unreadCount: 0 } : u))
+      if (showLoader) {
+        setMessagesLoading(true);
+        setThreadError(null);
+      }
+
+      const params = new URLSearchParams({ peerId });
+      if (!showLoader) {
+        if (lastMessageAtRef.current) params.set('since', lastMessageAtRef.current);
+        if (roomVersionRef.current !== null) params.set('version', String(roomVersionRef.current));
+      }
+
+      const res = await fetchWithTimeout(`/api/chat/messages?${params.toString()}`);
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.data) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+
+      setIsBlockedByMe(Boolean(json.data.isBlockedByMe));
+      setHasBlockedMe(Boolean(json.data.hasBlockedMe));
+      setThreadError(null);
+      setError(null);
+
+      if (typeof json.data.version === 'number') {
+        roomVersionRef.current = json.data.version;
+      }
+
+      if (json.data.unchanged) {
+        return false;
+      }
+
+      const rawList = Array.isArray(json.data.messages) ? json.data.messages : [];
+      const serverMessages: PeerMessage[] = rawList.map((m: PeerMessage) => ({
+        ...m,
+        status: 'sent' as const,
+      }));
+
+      if (serverMessages.length > 0) {
+        lastMessageAtRef.current = serverMessages[serverMessages.length - 1].createdAt;
+      }
+
+      setMessages((prev) => {
+        const byId = new Map<string, PeerMessage>();
+        for (const m of prev) {
+          if (showLoader && m.status === 'sent') continue;
+          byId.set(m.id, m);
+        }
+        for (const m of serverMessages) {
+          byId.set(m.id, m);
+        }
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
-        setError(null);
+      });
+
+      setHistoryUsers((prev) =>
+        prev.map((u) => (u.id === peerId ? { ...u, unreadCount: 0 } : u))
+      );
+      return serverMessages.length > 0;
+    } catch (err) {
+      if (showLoader && process.env.NODE_ENV === 'development') {
+        console.warn('fetchPeerMessages failed:', err);
       }
-    } catch {
-      if (showLoader) setError('Failed to load messages.');
+      if (showLoader) setThreadError('Unable to load messages right now.');
+      return false;
     } finally {
       if (showLoader) setMessagesLoading(false);
     }
   }, []);
 
-  const fetchCommunityMessages = useCallback(async (communityId: string, showLoader = false) => {
+  const fetchCommunityMessages = useCallback(async (communityId: string, showLoader = false): Promise<boolean> => {
     try {
-      if (showLoader) setMessagesLoading(true);
-      const res = await fetch(`/api/chat/communities/${encodeURIComponent(communityId)}/messages`);
-      const json = await res.json();
-      if (json.success && json.data) {
-        const serverMessages: PeerMessage[] = (json.data.messages || []).map((m: PeerMessage) => ({
-          ...m,
-          status: 'sent' as const,
-        }));
-        setMessages((prev) => {
-          const failedLocal = prev.filter((m) => m.status === 'failed' || m.status === 'sending');
-          const serverIds = new Set(serverMessages.map((m) => m.id));
-          const remainingLocal = failedLocal.filter((m) => !serverIds.has(m.id));
-          return [...serverMessages, ...remainingLocal];
-        });
-        setError(null);
+      if (showLoader) {
+        setMessagesLoading(true);
+        setThreadError(null);
       }
-    } catch {
-      if (showLoader) setError('Failed to load community messages.');
+
+      const params = new URLSearchParams();
+      if (!showLoader) {
+        if (lastMessageAtRef.current) params.set('since', lastMessageAtRef.current);
+        if (roomVersionRef.current !== null) params.set('version', String(roomVersionRef.current));
+      }
+      const qs = params.toString();
+
+      const res = await fetchWithTimeout(
+        `/api/chat/communities/${encodeURIComponent(communityId)}/messages${qs ? `?${qs}` : ''}`
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !json?.data) {
+        throw new Error(json?.error || `HTTP ${res.status}`);
+      }
+
+      setThreadError(null);
+      setError(null);
+
+      if (typeof json.data.version === 'number') {
+        roomVersionRef.current = json.data.version;
+      }
+
+      if (json.data.unchanged) {
+        return false;
+      }
+
+      const rawList = Array.isArray(json.data.messages) ? json.data.messages : [];
+      const serverMessages: PeerMessage[] = rawList.map((m: PeerMessage) => ({
+        ...m,
+        status: 'sent' as const,
+      }));
+
+      if (serverMessages.length > 0) {
+        lastMessageAtRef.current = serverMessages[serverMessages.length - 1].createdAt;
+      }
+
+      setMessages((prev) => {
+        const byId = new Map<string, PeerMessage>();
+        for (const m of prev) {
+          if (showLoader && m.status === 'sent') continue;
+          byId.set(m.id, m);
+        }
+        for (const m of serverMessages) {
+          byId.set(m.id, m);
+        }
+        return Array.from(byId.values()).sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
+      });
+
+      return serverMessages.length > 0;
+    } catch (err) {
+      if (showLoader && process.env.NODE_ENV === 'development') {
+        console.warn('fetchCommunityMessages failed:', err);
+      }
+      if (showLoader) setThreadError('Unable to load community messages right now.');
+      return false;
     } finally {
       if (showLoader) setMessagesLoading(false);
     }
   }, []);
 
-  // Poll active thread
+  // Adaptive polling for active thread: 1s active -> 3s -> 6s idle, pauses when hidden
   useEffect(() => {
-    if (activeTab === 'chats' && selectedUser) {
-      setMessages([]);
-      void fetchPeerMessages(selectedUser.id, true);
-      const interval = setInterval(() => {
-        void fetchPeerMessages(selectedUser.id, false);
-      }, 2500);
-      return () => clearInterval(interval);
-    }
-    if (activeTab === 'communities' && selectedCommunity) {
-      setMessages([]);
-      void fetchCommunityMessages(selectedCommunity.id, true);
-      const interval = setInterval(() => {
-        void fetchCommunityMessages(selectedCommunity.id, false);
-      }, 2500);
-      return () => clearInterval(interval);
-    }
+    const isPeer = activeTab === 'chats' && Boolean(selectedUser?.id);
+    const isComm = activeTab === 'communities' && Boolean(selectedCommunity?.id);
+    if (!isPeer && !isComm) return;
+
+    setMessages([]);
+    roomVersionRef.current = null;
+    lastMessageAtRef.current = null;
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleCount = 0;
+
+    const getDelayMs = () => {
+      if (idleCount >= 10) return 6000;
+      if (idleCount >= 5) return 3000;
+      return 1000;
+    };
+
+    const runPoll = async (isInitial = false) => {
+      if (cancelled) return;
+      if (!isInitial && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+
+      const hasNew = isPeer
+        ? await fetchPeerMessages(selectedUser!.id, isInitial)
+        : await fetchCommunityMessages(selectedCommunity!.id, isInitial);
+
+      if (cancelled) return;
+      if (hasNew || isInitial) {
+        idleCount = 0;
+      } else {
+        idleCount += 1;
+      }
+
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        timer = setTimeout(() => void runPoll(false), getDelayMs());
+      }
+    };
+
+    resetBackoffRef.current = () => {
+      idleCount = 0;
+      if (timer) clearTimeout(timer);
+      if (!cancelled && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+        timer = setTimeout(() => void runPoll(false), 1000);
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        idleCount = 0;
+        if (timer) clearTimeout(timer);
+        void runPoll(false);
+      } else if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    void runPoll(true);
+
+    return () => {
+      cancelled = true;
+      resetBackoffRef.current = null;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [activeTab, selectedUser?.id, selectedCommunity?.id, fetchPeerMessages, fetchCommunityMessages]);
 
   useEffect(() => {
@@ -447,6 +670,39 @@ export default function CommunityChatPage() {
       setError(null);
     } catch (err: any) {
       setError(err.message || 'Failed to update admin role');
+    } finally {
+      setAdminBusy(false);
+    }
+  };
+
+  const handleAdminDeleteUser = async (targetUserId: string, targetName: string) => {
+    const confirmed = window.confirm(
+      `Permanently delete ${targetName}'s account and all their data? This cannot be undone.`
+    );
+    if (!confirmed) return;
+
+    setAdminBusy(true);
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(targetUserId)}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || 'Could not delete account');
+      }
+
+      setHistoryUsers((prev) => prev.filter((u) => u.id !== targetUserId));
+      setSearchResults((prev) => prev.filter((u) => u.id !== targetUserId));
+      if (selectedUser?.id === targetUserId) {
+        setSelectedUser(null);
+        setMessages([]);
+        setMobileShowThread(false);
+      }
+      setProfileModalOpen(false);
+      setViewedProfile(null);
+      setError(null);
+    } catch (err: any) {
+      setError(err.message || 'Unable to delete user account.');
     } finally {
       setAdminBusy(false);
     }
@@ -532,7 +788,12 @@ export default function CommunityChatPage() {
     const isPeerMode = activeTab === 'chats' && selectedUser;
     if (!isCommunityMode && !isPeerMode) return;
 
-    const optimisticId = retryId || `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const optimisticId =
+      retryId ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `00000000-0000-4000-8000-${Date.now().toString(16).padStart(12, '0').slice(0, 12)}`);
+
     const optimisticMsg: PeerMessage = {
       id: optimisticId,
       senderId: currentUserId,
@@ -548,6 +809,7 @@ export default function CommunityChatPage() {
         : [...prev, optimisticMsg]
     );
     setError(null);
+    resetBackoffRef.current?.();
 
     try {
       const url = isCommunityMode
@@ -555,21 +817,37 @@ export default function CommunityChatPage() {
         : '/api/chat/messages';
 
       const payload = isCommunityMode
-        ? { content: trimmed }
-        : { peerId: selectedUser!.id, content: trimmed };
+        ? { id: optimisticId, content: trimmed }
+        : { id: optimisticId, peerId: selectedUser!.id, content: trimmed };
 
-      const res = await fetch(url, {
+      const res = await fetchWithTimeout(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || 'Failed to send message');
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        throw new Error(json?.error || 'Failed to send message');
       }
 
       const saved: PeerMessage = { ...json.data, status: 'sent' };
-      setMessages((prev) => prev.map((m) => (m.id === optimisticId ? saved : m)));
+      if (typeof json.data?.version === 'number') {
+        roomVersionRef.current = json.data.version;
+      }
+      if (saved.createdAt) {
+        lastMessageAtRef.current = saved.createdAt;
+      }
+
+      setMessages((prev) => {
+        const deduped = new Map<string, PeerMessage>();
+        for (const m of prev) {
+          deduped.set(m.id, m.id === optimisticId ? saved : m);
+        }
+        deduped.set(saved.id, saved);
+        return Array.from(deduped.values()).sort(
+          (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+        );
+      });
 
       if (isPeerMode && selectedUser) {
         setHistoryUsers((prev) => {
@@ -583,6 +861,7 @@ export default function CommunityChatPage() {
             : [{ ...selectedUser, lastMessage: trimmed, lastMessageAt: saved.createdAt }, ...prev];
           return updated;
         });
+        void loadChatHistory(false);
       } else if (isCommunityMode && selectedCommunity) {
         setJoinedCommunities((prev) =>
           prev.map((c) =>
@@ -591,12 +870,16 @@ export default function CommunityChatPage() {
               : c
           )
         );
+        void loadCommunities(false);
       }
     } catch (err) {
+      if (process.env.NODE_ENV === 'development') {
+        console.error('sendMessageText error:', err);
+      }
       setMessages((prev) =>
         prev.map((m) => (m.id === optimisticId ? { ...m, status: 'failed' } : m))
       );
-      setError(err instanceof Error ? err.message : 'Failed to send message');
+      setError('Message failed to send. Tap retry on the message.');
     }
   };
 
@@ -636,7 +919,7 @@ export default function CommunityChatPage() {
       <div className="grid grid-cols-1 md:grid-cols-12 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs min-h-[580px]">
         {/* Left Sidebar */}
         <div
-          className={`md:col-span-4 border-b md:border-b-0 md:border-r border-slate-200 flex-col bg-slate-50/40 ${
+          className={`md:col-span-4 min-w-0 border-b md:border-b-0 md:border-r border-slate-200 flex-col bg-slate-50/40 ${
             mobileShowThread ? 'hidden md:flex' : 'flex'
           }`}
         >
@@ -748,9 +1031,18 @@ export default function CommunityChatPage() {
                   </>
                   )
                 ) : historyLoading ? (
-                  <div className="p-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Loading chats...</span>
+                  <ChatListSkeleton />
+                ) : historyError ? (
+                  <div className="p-6 text-center text-xs text-slate-600 space-y-2.5">
+                    <p className="font-medium text-slate-700">{historyError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void loadChatHistory(true)}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
                   </div>
                 ) : historyUsers.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-400 space-y-2">
@@ -834,9 +1126,18 @@ export default function CommunityChatPage() {
                 className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[500px]"
               >
                 {communitiesLoading ? (
-                  <div className="p-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Loading communities...</span>
+                  <ChatListSkeleton />
+                ) : communitiesError ? (
+                  <div className="p-6 text-center text-xs text-slate-600 space-y-2.5">
+                    <p className="font-medium text-slate-700">{communitiesError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void loadCommunities(true)}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
                   </div>
                 ) : (
                   <>
@@ -916,7 +1217,7 @@ export default function CommunityChatPage() {
 
         {/* Right Thread Area */}
         <div
-          className={`md:col-span-8 flex-col h-[580px] ${
+          className={`md:col-span-8 min-w-0 flex-col h-[580px] ${
             mobileShowThread ? 'flex' : 'hidden md:flex'
           }`}
         >
@@ -985,14 +1286,23 @@ export default function CommunityChatPage() {
 
               <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#fafafa]">
                 {messagesLoading && messages.length === 0 ? (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400 gap-2">
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Loading chat...</span>
+                  <MessagesSkeleton />
+                ) : threadError && messages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center text-slate-600 space-y-2.5">
+                    <p className="text-xs font-medium">{threadError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void fetchPeerMessages(selectedUser.id, true)}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 space-y-2">
                     <MessageSquare className="w-8 h-8 text-slate-300" />
-                    <p className="text-xs">No messages yet. Say hello to {selectedUser.name}!</p>
+                    <p className="text-xs">No messages yet. Say hi!</p>
                   </div>
                 ) : (
                   messages.map((msg) => {
@@ -1000,7 +1310,7 @@ export default function CommunityChatPage() {
                     return (
                       <div
                         key={msg.id}
-                        className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                        className={`flex animate-chat-message ${isMine ? 'justify-end' : 'justify-start'}`}
                       >
                         <div
                           className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-2xs ${
@@ -1026,7 +1336,7 @@ export default function CommunityChatPage() {
                                 className="inline-flex items-center gap-1 underline font-semibold text-white"
                               >
                                 <RotateCcw className="w-3 h-3" />
-                                Retry
+                                Failed - tap to retry
                               </button>
                             )}
                           </div>
@@ -1124,14 +1434,23 @@ export default function CommunityChatPage() {
 
               <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-[#fafafa]">
                 {messagesLoading && messages.length === 0 ? (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400 gap-2">
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Loading community chat...</span>
+                  <MessagesSkeleton />
+                ) : threadError && messages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center text-slate-600 space-y-2.5">
+                    <p className="text-xs font-medium">{threadError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void fetchCommunityMessages(selectedCommunity.id, true)}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Retry
+                    </button>
                   </div>
                 ) : messages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 space-y-2">
                     <Hash className="w-8 h-8 text-slate-300" />
-                    <p className="text-xs">No messages in {selectedCommunity.name} yet. Start the conversation!</p>
+                    <p className="text-xs">No messages yet. Say hi!</p>
                   </div>
                 ) : (
                   messages.map((msg) => {
@@ -1139,7 +1458,7 @@ export default function CommunityChatPage() {
                     return (
                       <div
                         key={msg.id}
-                        className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                        className={`flex animate-chat-message ${isMine ? 'justify-end' : 'justify-start'}`}
                       >
                         <div
                           className={`max-w-[78%] rounded-2xl px-3.5 py-2.5 text-sm shadow-2xs ${
@@ -1175,7 +1494,7 @@ export default function CommunityChatPage() {
                                 className="inline-flex items-center gap-1 underline font-semibold text-white"
                               >
                                 <RotateCcw className="w-3 h-3" />
-                                Retry
+                                Failed - tap to retry
                               </button>
                             )}
                           </div>
@@ -1427,30 +1746,43 @@ export default function CommunityChatPage() {
                 {viewedProfile.id !== currentUserId && (
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100">
                     {viewedProfile.viewerIsAdmin && (
-                      <button
-                        type="button"
-                        disabled={adminBusy}
-                        onClick={() =>
-                          void handleToggleAdmin(
-                            viewedProfile.id,
+                      <>
+                        <button
+                          type="button"
+                          disabled={adminBusy}
+                          onClick={() =>
+                            void handleToggleAdmin(
+                              viewedProfile.id,
+                              viewedProfile.role === 'admin'
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold mr-auto ${
                             viewedProfile.role === 'admin'
-                          )
-                        }
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold mr-auto ${
-                          viewedProfile.role === 'admin'
-                            ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
-                            : 'bg-slate-900 text-white hover:bg-slate-800'
-                        }`}
-                      >
-                        <Shield className="w-3.5 h-3.5" />
-                        <span>
-                          {adminBusy
-                            ? 'Updating...'
-                            : viewedProfile.role === 'admin'
-                              ? 'Remove Admin'
-                              : 'Make Admin'}
-                        </span>
-                      </button>
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                              : 'bg-slate-900 text-white hover:bg-slate-800'
+                          }`}
+                        >
+                          <Shield className="w-3.5 h-3.5" />
+                          <span>
+                            {adminBusy
+                              ? 'Updating...'
+                              : viewedProfile.role === 'admin'
+                                ? 'Remove Admin'
+                                : 'Make Admin'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={adminBusy}
+                          onClick={() =>
+                            void handleAdminDeleteUser(viewedProfile.id, viewedProfile.name)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete User</span>
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"

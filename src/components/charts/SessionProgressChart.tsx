@@ -49,7 +49,7 @@ export default function SessionProgressChart({ data, metric }: SessionProgressCh
 
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <AreaChart data={data}>
+      <AreaChart data={data} margin={{ top: 8, right: 8, left: -10, bottom: 0 }}>
         <defs>
           <linearGradient id={meta.fillId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor={meta.color} stopOpacity={0.25} />
@@ -59,12 +59,20 @@ export default function SessionProgressChart({ data, metric }: SessionProgressCh
         <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
         <XAxis
           dataKey="date"
-          tickFormatter={(val) => formatDate(val)}
+          tickFormatter={(val) => {
+            const d = new Date(val);
+            if (Number.isNaN(d.getTime())) return String(val);
+            return d.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' });
+          }}
+          interval="preserveStartEnd"
+          minTickGap={24}
           stroke="#94a3b8"
-          fontSize={11}
+          tick={{ fontSize: 10 }}
         />
-        <YAxis stroke="#94a3b8" fontSize={11} />
+        <YAxis width={40} stroke="#94a3b8" tick={{ fontSize: 10 }} />
         <Tooltip
+          allowEscapeViewBox={{ x: false, y: false }}
+          wrapperStyle={{ maxWidth: 'calc(100vw - 40px)', zIndex: 30, pointerEvents: 'none' }}
           labelFormatter={(label, payload) => {
             const name = payload?.[0]?.payload?.workoutName;
             return `${formatDate(String(label || ''))}${name ? ` — ${name}` : ''}`;
@@ -75,6 +83,10 @@ export default function SessionProgressChart({ data, metric }: SessionProgressCh
             borderRadius: '10px',
             border: '1px solid #e2e8f0',
             boxShadow: '0 4px 12px -2px rgb(0 0 0 / 0.06)',
+            whiteSpace: 'normal',
+            wordBreak: 'break-word',
+            fontSize: '12px',
+            padding: '8px 10px',
           }}
         />
         <Area

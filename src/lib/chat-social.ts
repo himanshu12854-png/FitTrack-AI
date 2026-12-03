@@ -3,6 +3,10 @@ import { ensureChatSchema, getNeonPool } from '@/lib/neon/postgres';
 import { connectDB } from '@/lib/db';
 import User from '@/models/User';
 import { isUserAdmin } from '@/lib/auth-utils';
+import { getRedisClient } from '@/lib/redis';
+
+const COMMUNITY_VERSION_TTL_SEC = 60 * 60 * 24;
+const communityVersionKey = (communityId: string) => `comm:room:${communityId}:ver`;
 
 export interface BlockStatus {
   isBlockedByMe: boolean;
@@ -273,47 +277,102 @@ export async function isCommunityMember(communityId: string, userId: string): Pr
   return false;
 }
 
-export async function getCommunityMessages(communityId: string): Promise<CommunityMessage[]> {
+export async function getCommunityMessages(
+  communityId: string,
+  options: { since?: string | null; clientVersion?: number | null } = {}
+): Promise<{
+  unchanged: boolean;
+  version: number;
+  messages: CommunityMessage[];
+}> {
+  const redis = getRedisClient();
+  let redisVersion: number | null = null;
+  if (redis) {
+    try {
+      const raw = await redis.get(communityVersionKey(communityId));
+      redisVersion = raw ? Number(raw) : 0;
+    } catch {
+      redisVersion = null;
+    }
+  }
+
+  if (
+    redisVersion !== null &&
+    redisVersion > 0 &&
+    options.clientVersion !== null &&
+    options.clientVersion !== undefined &&
+    options.clientVersion === redisVersion
+  ) {
+    return { unchanged: true, version: redisVersion, messages: [] };
+  }
+
   await ensureChatSchema();
   const pool = getNeonPool();
-  const res = await pool.query<{
-    id: string;
-    community_id: string;
-    sender_id: string;
-    sender_name: string;
-    sender_username: string;
-    content: string;
-    created_at: Date;
-  }>(
-    `SELECT id, community_id, sender_id, sender_name, sender_username, content, created_at
-     FROM chat_community_messages
-     WHERE community_id = $1
-     ORDER BY created_at ASC
-     LIMIT 200`,
-    [communityId]
-  );
+  const sinceIso =
+    options.since && !Number.isNaN(Date.parse(options.since))
+      ? new Date(options.since).toISOString()
+      : null;
 
-  return res.rows.map((row) => ({
-    id: row.id,
-    communityId: row.community_id,
-    senderId: row.sender_id,
-    senderName: row.sender_name,
-    senderUsername: row.sender_username || '',
-    content: row.content,
-    createdAt: new Date(row.created_at).toISOString(),
-  }));
+  const res = sinceIso
+    ? await pool.query<{
+        id: string;
+        community_id: string;
+        sender_id: string;
+        sender_name: string;
+        sender_username: string;
+        content: string;
+        created_at: Date;
+      }>(
+        `SELECT id, community_id, sender_id, sender_name, sender_username, content, created_at
+         FROM chat_community_messages
+         WHERE community_id = $1 AND created_at > $2::timestamptz
+         ORDER BY created_at ASC
+         LIMIT 200`,
+        [communityId, sinceIso]
+      )
+    : await pool.query<{
+        id: string;
+        community_id: string;
+        sender_id: string;
+        sender_name: string;
+        sender_username: string;
+        content: string;
+        created_at: Date;
+      }>(
+        `SELECT id, community_id, sender_id, sender_name, sender_username, content, created_at
+         FROM chat_community_messages
+         WHERE community_id = $1
+         ORDER BY created_at ASC
+         LIMIT 200`,
+        [communityId]
+      );
+
+  return {
+    unchanged: false,
+    version: redisVersion ?? 0,
+    messages: res.rows.map((row) => ({
+      id: row.id,
+      communityId: row.community_id,
+      senderId: row.sender_id,
+      senderName: row.sender_name,
+      senderUsername: row.sender_username || '',
+      content: row.content,
+      createdAt: new Date(row.created_at).toISOString(),
+    })),
+  };
 }
 
 export async function sendCommunityMessage(params: {
+  id?: string;
   communityId: string;
   senderId: string;
   senderName: string;
   senderUsername: string;
   content: string;
-}): Promise<CommunityMessage> {
+}): Promise<CommunityMessage & { version?: number }> {
   await ensureChatSchema();
   const pool = getNeonPool();
-  const id = crypto.randomUUID();
+  const id = params.id || crypto.randomUUID();
   const nowIso = new Date().toISOString();
 
   const client = await pool.connect();
@@ -321,7 +380,8 @@ export async function sendCommunityMessage(params: {
     await client.query('BEGIN');
     await client.query(
       `INSERT INTO chat_community_messages (id, community_id, sender_id, sender_name, sender_username, content, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz)
+       ON CONFLICT (id) DO NOTHING`,
       [
         id,
         params.communityId,
@@ -344,6 +404,20 @@ export async function sendCommunityMessage(params: {
     client.release();
   }
 
+  let version = 0;
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      const tx = redis.multi();
+      tx.incr(communityVersionKey(params.communityId));
+      tx.expire(communityVersionKey(params.communityId), COMMUNITY_VERSION_TTL_SEC);
+      const res = await tx.exec();
+      version = Number(res?.[0]?.[1] || 1);
+    } catch {
+      // Non-fatal
+    }
+  }
+
   return {
     id,
     communityId: params.communityId,
@@ -352,5 +426,6 @@ export async function sendCommunityMessage(params: {
     senderUsername: params.senderUsername,
     content: params.content,
     createdAt: nowIso,
+    version,
   };
 }

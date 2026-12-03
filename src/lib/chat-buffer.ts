@@ -3,9 +3,8 @@ import { ensureChatSchema, getNeonPool } from '@/lib/neon/postgres';
 import { getRedisClient } from '@/lib/redis';
 
 export const CHAT_FLUSH_DELAY_MS = 8_000; // 8 seconds in Redis before batch-flushing to Postgres
-const MAX_PENDING_BATCH = 50;
-const LIVE_CACHE_TTL_SEC = 60 * 60 * 24;
 const PENDING_TTL_SEC = 60 * 60;
+const VERSION_TTL_SEC = 60 * 60 * 24;
 
 export interface PeerChatMessage {
   id: string;
@@ -24,38 +23,22 @@ export interface PeerRoomMeta {
   createdAt: string;
 }
 
-interface MemoryPeerState {
-  meta: Map<string, PeerRoomMeta>;
-  live: Map<string, PeerChatMessage[]>;
-  pending: Map<string, PeerChatMessage[]>;
-  flushAt: Map<string, number>;
-  timers: Map<string, ReturnType<typeof setTimeout>>;
-  flushing: Set<string>;
-}
-
 const globalForPeerChat = globalThis as unknown as {
-  peerChatState?: MemoryPeerState;
+  peerChatFlushing?: Set<string>;
 };
 
-function getState(): MemoryPeerState {
-  if (!globalForPeerChat.peerChatState) {
-    globalForPeerChat.peerChatState = {
-      meta: new Map(),
-      live: new Map(),
-      pending: new Map(),
-      flushAt: new Map(),
-      timers: new Map(),
-      flushing: new Set(),
-    };
+function getFlushingSet(): Set<string> {
+  if (!globalForPeerChat.peerChatFlushing) {
+    globalForPeerChat.peerChatFlushing = new Set();
   }
-  return globalForPeerChat.peerChatState;
+  return globalForPeerChat.peerChatFlushing;
 }
 
 const keys = {
   meta: (roomId: string) => `peer:room:${roomId}:meta`,
-  live: (roomId: string) => `peer:room:${roomId}:live`,
   pending: (roomId: string) => `peer:room:${roomId}:pending`,
   flushAt: (roomId: string) => `peer:room:${roomId}:flush_at`,
+  version: (roomId: string) => `peer:room:${roomId}:ver`,
   pendingIndex: 'peer:pending:index',
 };
 
@@ -82,128 +65,120 @@ function mergeMessages(
 
 async function readPendingMessages(roomId: string): Promise<PeerChatMessage[]> {
   const redis = getRedisClient();
-  if (redis) {
-    try {
-      const raw = await redis.lrange(keys.pending(roomId), 0, -1);
-      return raw.map((item) => JSON.parse(item) as PeerChatMessage);
-    } catch {
-      // Fall back to memory
-    }
+  if (!redis) return [];
+  try {
+    const raw = await redis.lrange(keys.pending(roomId), 0, -1);
+    return raw.map((item) => JSON.parse(item) as PeerChatMessage);
+  } catch (err) {
+    console.error('[peer-chat] readPendingMessages failed:', err);
+    return [];
   }
-  return [...(getState().pending.get(roomId) || [])];
 }
 
 async function readRoomMeta(roomId: string): Promise<PeerRoomMeta | null> {
   const redis = getRedisClient();
-  if (redis) {
-    try {
-      const raw = await redis.get(keys.meta(roomId));
-      if (raw) return JSON.parse(raw) as PeerRoomMeta;
-    } catch {
-      // Fall back
-    }
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(keys.meta(roomId));
+    if (raw) return JSON.parse(raw) as PeerRoomMeta;
+  } catch (err) {
+    console.error('[peer-chat] readRoomMeta failed:', err);
   }
-  return getState().meta.get(roomId) || null;
+  return null;
 }
 
-function scheduleRoomFlush(roomId: string, delayMs = CHAT_FLUSH_DELAY_MS): void {
-  const state = getState();
-  if (state.timers.has(roomId)) return;
-
-  const timer = setTimeout(() => {
-    state.timers.delete(roomId);
-    void flushPeerRoomToPostgres(roomId).catch((err) => {
-      console.error('[peer-chat] scheduled flush failed:', err);
-    });
-  }, delayMs);
-
-  if (typeof timer.unref === 'function') {
-    timer.unref();
-  }
-  state.timers.set(roomId, timer);
-}
-
-async function requeueMessages(roomId: string, messages: PeerChatMessage[]): Promise<void> {
-  if (messages.length === 0) return;
+export async function getPeerRoomVersion(roomId: string): Promise<number | null> {
   const redis = getRedisClient();
-  if (redis) {
-    try {
-      const tx = redis.multi();
-      for (const msg of messages) {
-        tx.rpush(keys.pending(roomId), JSON.stringify(msg));
-      }
-      tx.expire(keys.pending(roomId), PENDING_TTL_SEC);
-      tx.set(keys.flushAt(roomId), String(Date.now() + CHAT_FLUSH_DELAY_MS), 'EX', PENDING_TTL_SEC);
-      tx.sadd(keys.pendingIndex, roomId);
-      await tx.exec();
-      scheduleRoomFlush(roomId);
-      return;
-    } catch {
-      // Fall back to memory
-    }
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(keys.version(roomId));
+    return raw ? Number(raw) : 0;
+  } catch {
+    return null;
   }
+}
 
-  const state = getState();
-  const existing = state.pending.get(roomId) || [];
-  state.pending.set(roomId, [...messages, ...existing]);
-  state.flushAt.set(roomId, Date.now() + CHAT_FLUSH_DELAY_MS);
-  scheduleRoomFlush(roomId);
+/**
+ * Direct Postgres fallback insert used when Redis is unavailable.
+ */
+async function directInsertPeerMessage(
+  meta: PeerRoomMeta,
+  message: PeerChatMessage
+): Promise<void> {
+  await ensureChatSchema();
+  const pool = getNeonPool();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO peer_chat_rooms (id, user_a, user_b, last_message_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4::timestamptz, $5::timestamptz, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         last_message_at = GREATEST(peer_chat_rooms.last_message_at, EXCLUDED.last_message_at),
+         updated_at = NOW()`,
+      [meta.id, meta.userA, meta.userB, message.createdAt, meta.createdAt]
+    );
+    await client.query(
+      `INSERT INTO peer_chat_messages (id, room_id, sender_id, sender_name, content, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        message.id,
+        message.roomId,
+        message.senderId,
+        message.senderName,
+        message.content,
+        message.createdAt,
+      ]
+    );
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**
  * Drains pending messages for `roomId` from Redis and batch-inserts them into
- * Neon Postgres in a single transaction.
+ * Neon Postgres in a single transaction. Deletes ONLY committed messages from
+ * Redis AFTER COMMIT so crashes never lose messages.
  */
 export async function flushPeerRoomToPostgres(roomId: string): Promise<number> {
-  const state = getState();
-  if (state.flushing.has(roomId)) return 0;
-  state.flushing.add(roomId);
-
-  let drained: PeerChatMessage[] = [];
-  let meta: PeerRoomMeta | null = null;
+  const flushing = getFlushingSet();
+  if (flushing.has(roomId)) return 0;
+  flushing.add(roomId);
 
   try {
     const redis = getRedisClient();
+    if (!redis) return 0;
 
-    if (redis) {
-      try {
-        const tx = redis.multi();
-        tx.lrange(keys.pending(roomId), 0, -1);
-        tx.del(keys.pending(roomId));
-        tx.del(keys.flushAt(roomId));
-        tx.srem(keys.pendingIndex, roomId);
-        const results = await tx.exec();
-        const rawList = (results?.[0]?.[1] as string[] | undefined) || [];
-        drained = rawList.map((item) => JSON.parse(item) as PeerChatMessage);
-        meta = await readRoomMeta(roomId);
-      } catch {
-        // Fallback to memory
-      }
+    // 1. Read pending batch WITHOUT deleting from Redis yet
+    const rawList = await redis.lrange(keys.pending(roomId), 0, -1);
+    if (rawList.length === 0) {
+      await redis.multi()
+        .del(keys.flushAt(roomId))
+        .srem(keys.pendingIndex, roomId)
+        .exec()
+        .catch(() => {});
+      return 0;
     }
 
-    if (drained.length === 0) {
-      const memPending = state.pending.get(roomId);
-      if (memPending && memPending.length > 0) {
-        drained = memPending.splice(0, memPending.length);
-        state.pending.delete(roomId);
-        state.flushAt.delete(roomId);
-        meta = meta || state.meta.get(roomId) || null;
-      }
-    }
-
-    if (drained.length === 0) return 0;
-
+    const batch = rawList.map((item) => JSON.parse(item) as PeerChatMessage);
+    let meta = await readRoomMeta(roomId);
     if (!meta) {
       const [userA, userB] = roomId.split('__');
       meta = {
         id: roomId,
-        userA: userA || drained[0].senderId,
-        userB: userB || drained[0].senderId,
-        lastMessageAt: drained[drained.length - 1].createdAt,
-        createdAt: drained[0].createdAt,
+        userA: userA || batch[0].senderId,
+        userB: userB || batch[0].senderId,
+        lastMessageAt: batch[batch.length - 1].createdAt,
+        createdAt: batch[0].createdAt,
       };
     }
 
+    // 2. Batch-insert into Postgres in one transaction
     await ensureChatSchema();
     const pool = getNeonPool();
     const client = await pool.connect();
@@ -211,7 +186,7 @@ export async function flushPeerRoomToPostgres(roomId: string): Promise<number> {
     try {
       await client.query('BEGIN');
 
-      const latestAt = drained[drained.length - 1].createdAt;
+      const latestAt = batch[batch.length - 1].createdAt;
       await client.query(
         `INSERT INTO peer_chat_rooms (id, user_a, user_b, last_message_at, created_at, updated_at)
          VALUES ($1, $2, $3, $4::timestamptz, $5::timestamptz, NOW())
@@ -233,26 +208,44 @@ export async function flushPeerRoomToPostgres(roomId: string): Promise<number> {
          )
          ON CONFLICT (id) DO NOTHING`,
         [
-          drained.map((m) => m.id),
-          drained.map((m) => m.roomId),
-          drained.map((m) => m.senderId),
-          drained.map((m) => m.senderName),
-          drained.map((m) => m.content),
-          drained.map((m) => m.createdAt),
+          batch.map((m) => m.id),
+          batch.map((m) => m.roomId),
+          batch.map((m) => m.senderId),
+          batch.map((m) => m.senderName),
+          batch.map((m) => m.content),
+          batch.map((m) => m.createdAt),
         ]
       );
 
       await client.query('COMMIT');
-      return drained.length;
     } catch (dbErr) {
       await client.query('ROLLBACK').catch(() => {});
-      await requeueMessages(roomId, drained);
       throw dbErr;
     } finally {
       client.release();
     }
+
+    // 3. ONLY AFTER COMMIT: trim the exact committed head slice from Redis
+    // Any concurrent messages RPUSHed during the transaction remain untouched.
+    await redis.ltrim(keys.pending(roomId), batch.length, -1);
+    const remaining = await redis.llen(keys.pending(roomId));
+    if (remaining === 0) {
+      await redis.multi()
+        .del(keys.flushAt(roomId))
+        .srem(keys.pendingIndex, roomId)
+        .exec();
+    } else {
+      await redis.set(
+        keys.flushAt(roomId),
+        String(Date.now() + CHAT_FLUSH_DELAY_MS),
+        'EX',
+        PENDING_TTL_SEC
+      );
+    }
+
+    return batch.length;
   } finally {
-    state.flushing.delete(roomId);
+    flushing.delete(roomId);
   }
 }
 
@@ -264,45 +257,53 @@ export interface PeerRoomSummary {
   unreadCount: number;
 }
 
-export async function flushDuePeerRooms(): Promise<{
+export async function flushDuePeerRooms(targetRoomId?: string): Promise<{
   flushedRooms: number;
   flushedMessages: number;
 }> {
-  const now = Date.now();
-  const dueIds = new Set<string>();
   const redis = getRedisClient();
+  if (!redis) return { flushedRooms: 0, flushedMessages: 0 };
 
-  if (redis) {
-    try {
+  const now = Date.now();
+  const dueIds: string[] = [];
+
+  try {
+    if (targetRoomId) {
+      const rawFlushAt = await redis.get(keys.flushAt(targetRoomId));
+      if (rawFlushAt && Number(rawFlushAt) <= now) {
+        dueIds.push(targetRoomId);
+      }
+    } else {
       const indexedIds = await redis.smembers(keys.pendingIndex);
       if (indexedIds.length > 0) {
         const flushTimes = await redis.mget(indexedIds.map((id) => keys.flushAt(id)));
         indexedIds.forEach((id, idx) => {
           const flushAt = Number(flushTimes[idx] || 0);
-          if (!flushAt || flushAt <= now) dueIds.add(id);
+          if (!flushAt || flushAt <= now) dueIds.push(id);
         });
       }
-    } catch {
-      // Ignore
     }
+  } catch (err) {
+    console.error('[peer-chat] flushDuePeerRooms index check failed:', err);
+    return { flushedRooms: 0, flushedMessages: 0 };
   }
 
-  for (const [id, flushAt] of getState().flushAt.entries()) {
-    if (flushAt <= now) dueIds.add(id);
-  }
-
-  if (dueIds.size === 0) {
+  if (dueIds.length === 0) {
     return { flushedRooms: 0, flushedMessages: 0 };
   }
 
   const results = await Promise.allSettled(
-    Array.from(dueIds).map((id) => flushPeerRoomToPostgres(id))
+    dueIds.map((id) => flushPeerRoomToPostgres(id))
   );
   let flushedMessages = 0;
   for (const r of results) {
-    if (r.status === 'fulfilled') flushedMessages += r.value;
+    if (r.status === 'fulfilled') {
+      flushedMessages += r.value;
+    } else {
+      console.error('[peer-chat] flushPeerRoomToPostgres failed:', r.reason);
+    }
   }
-  return { flushedRooms: dueIds.size, flushedMessages };
+  return { flushedRooms: dueIds.length, flushedMessages };
 }
 
 /**
@@ -321,7 +322,7 @@ export async function markPeerRoomRead(roomId: string, userId: string): Promise<
 
 /**
  * Returns room summaries (last message, timestamp, unread count) for `userId`,
- * merging Neon Postgres with any live/pending Redis messages.
+ * merging Neon Postgres with any pending Redis messages.
  */
 export async function getPeerRoomSummariesForUser(
   userId: string
@@ -375,70 +376,112 @@ export async function getPeerRoomSummariesForUser(
 
   // Merge any pending Redis messages not yet flushed to Postgres
   const redis = getRedisClient();
-  const pendingRoomIds = new Set<string>();
   if (redis) {
     try {
-      const ids = await redis.smembers(keys.pendingIndex);
-      ids.forEach((id) => pendingRoomIds.add(id));
-    } catch {
-      // Ignore
+      const pendingRoomIds = await redis.smembers(keys.pendingIndex);
+      for (const roomId of pendingRoomIds) {
+        const [a, b] = roomId.split('__');
+        if (a !== userId && b !== userId) continue;
+        const peerId = a === userId ? b : a;
+        if (!peerId) continue;
+
+        const pending = await readPendingMessages(roomId);
+        if (pending.length === 0) continue;
+
+        const latest = pending[pending.length - 1];
+        const incomingPending = pending.filter((m) => m.senderId !== userId).length;
+        const existing = byPeerId.get(peerId);
+
+        byPeerId.set(peerId, {
+          roomId,
+          peerId,
+          lastMessage: latest.content,
+          lastMessageAt: latest.createdAt,
+          unreadCount: (existing?.unreadCount || 0) + incomingPending,
+        });
+      }
+    } catch (err) {
+      console.error('[peer-chat] merge pending summaries failed:', err);
     }
-  }
-  for (const id of getState().pending.keys()) {
-    pendingRoomIds.add(id);
-  }
-
-  for (const roomId of pendingRoomIds) {
-    const [a, b] = roomId.split('__');
-    if (a !== userId && b !== userId) continue;
-    const peerId = a === userId ? b : a;
-    if (!peerId) continue;
-
-    const pending = await readPendingMessages(roomId);
-    if (pending.length === 0) continue;
-
-    const latest = pending[pending.length - 1];
-    const incomingPending = pending.filter((m) => m.senderId !== userId).length;
-    const existing = byPeerId.get(peerId);
-
-    byPeerId.set(peerId, {
-      roomId,
-      peerId,
-      lastMessage: latest.content,
-      lastMessageAt: latest.createdAt,
-      unreadCount: (existing?.unreadCount || 0) + incomingPending,
-    });
   }
 
   return byPeerId;
 }
 
 /**
- * Reads chat messages for a peer room from Neon Postgres (merging any pending queue).
+ * Reads chat messages for a peer room, using Redis version check to skip Postgres
+ * when unchanged, and `?since=<ISO timestamp>` to fetch only newer messages.
  */
-export async function getPeerRoomMessages(roomId: string): Promise<{
+export async function getPeerRoomMessages(
+  roomId: string,
+  options: { since?: string | null; clientVersion?: number | null } = {}
+): Promise<{
+  unchanged: boolean;
+  version: number;
   messages: PeerChatMessage[];
   pendingCount: number;
 }> {
-  const pending = await readPendingMessages(roomId);
+  const redisVersion = await getPeerRoomVersion(roomId);
+
+  // Cheap check path: if Redis version is known and matches clientVersion, skip Postgres
+  if (
+    redisVersion !== null &&
+    redisVersion > 0 &&
+    options.clientVersion !== null &&
+    options.clientVersion !== undefined &&
+    options.clientVersion === redisVersion
+  ) {
+    return {
+      unchanged: true,
+      version: redisVersion,
+      messages: [],
+      pendingCount: 0,
+    };
+  }
+
+  const pendingAll = await readPendingMessages(roomId);
+  const sinceIso = options.since && !Number.isNaN(Date.parse(options.since))
+    ? new Date(options.since).toISOString()
+    : null;
+
+  const pendingFiltered = sinceIso
+    ? pendingAll.filter((m) => m.createdAt > sinceIso)
+    : pendingAll;
 
   await ensureChatSchema();
   const pool = getNeonPool();
-  const dbRes = await pool.query<{
-    id: string;
-    room_id: string;
-    sender_id: string;
-    sender_name: string;
-    content: string;
-    created_at: Date;
-  }>(
-    `SELECT id, room_id, sender_id, sender_name, content, created_at
-     FROM peer_chat_messages
-     WHERE room_id = $1
-     ORDER BY created_at ASC
-     LIMIT 200`,
-    [roomId]
-  );
+
+  const dbRes = sinceIso
+    ? await pool.query<{
+        id: string;
+        room_id: string;
+        sender_id: string;
+        sender_name: string;
+        content: string;
+        created_at: Date;
+      }>(
+        `SELECT id, room_id, sender_id, sender_name, content, created_at
+         FROM peer_chat_messages
+         WHERE room_id = $1 AND created_at > $2::timestamptz
+         ORDER BY created_at ASC
+         LIMIT 200`,
+        [roomId, sinceIso]
+      )
+    : await pool.query<{
+        id: string;
+        room_id: string;
+        sender_id: string;
+        sender_name: string;
+        content: string;
+        created_at: Date;
+      }>(
+        `SELECT id, room_id, sender_id, sender_name, content, created_at
+         FROM peer_chat_messages
+         WHERE room_id = $1
+         ORDER BY created_at ASC
+         LIMIT 200`,
+        [roomId]
+      );
 
   const dbMessages: PeerChatMessage[] = dbRes.rows.map((row) => ({
     id: row.id,
@@ -449,29 +492,34 @@ export async function getPeerRoomMessages(roomId: string): Promise<{
     createdAt: new Date(row.created_at).toISOString(),
   }));
 
-  const merged = mergeMessages(dbMessages, pending);
+  const merged = mergeMessages(dbMessages, pendingFiltered);
 
-  return { messages: merged, pendingCount: pending.length };
+  return {
+    unchanged: false,
+    version: redisVersion ?? 0,
+    messages: merged,
+    pendingCount: pendingAll.length,
+  };
 }
 
 /**
- * Persists a new user-to-user message directly to Neon Postgres and updates the
- * live cache if available.
+ * Buffers a new user-to-user message in Redis first (~8s batch flush to Postgres),
+ * incrementing the per-room version counter. Falls back to direct Postgres insert
+ * if Redis is unavailable so no message is ever lost.
  */
 export async function sendPeerMessage(params: {
+  id?: string;
   userA: string;
   userB: string;
   roomId: string;
   senderId: string;
   senderName: string;
   content: string;
-}): Promise<PeerChatMessage> {
-  await ensureChatSchema();
-  const pool = getNeonPool();
-
+}): Promise<{ message: PeerChatMessage; version: number }> {
+  // HOOK: Content moderation / profanity filter can run here before buffering.
   const nowIso = new Date().toISOString();
   const message: PeerChatMessage = {
-    id: crypto.randomUUID(),
+    id: params.id || crypto.randomUUID(),
     roomId: params.roomId,
     senderId: params.senderId,
     senderName: params.senderName,
@@ -479,73 +527,39 @@ export async function sendPeerMessage(params: {
     createdAt: nowIso,
   };
 
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query(
-      `INSERT INTO peer_chat_rooms (id, user_a, user_b, last_message_at, created_at, updated_at)
-       VALUES ($1, $2, $3, $4::timestamptz, $4::timestamptz, NOW())
-       ON CONFLICT (id) DO UPDATE SET
-         last_message_at = GREATEST(peer_chat_rooms.last_message_at, EXCLUDED.last_message_at),
-         updated_at = NOW()`,
-      [params.roomId, params.userA, params.userB, nowIso]
-    );
+  const meta: PeerRoomMeta = {
+    id: params.roomId,
+    userA: params.userA,
+    userB: params.userB,
+    lastMessageAt: nowIso,
+    createdAt: nowIso,
+  };
 
-    await client.query(
-      `INSERT INTO peer_chat_messages (id, room_id, sender_id, sender_name, content, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
-       ON CONFLICT (id) DO NOTHING`,
-      [
-        message.id,
-        message.roomId,
-        message.senderId,
-        message.senderName,
-        message.content,
-        message.createdAt,
-      ]
-    );
-    await client.query('COMMIT');
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw err;
-  } finally {
-    client.release();
-  }
-
-  // Update live cache if Redis or memory cache exists
   const redis = getRedisClient();
   if (redis) {
     try {
-      const rawLive = await redis.get(keys.live(params.roomId));
-      const existing = rawLive ? (JSON.parse(rawLive) as PeerChatMessage[]) : [];
-      const updated = mergeMessages(existing, [message]).slice(-200);
-      await redis.set(keys.live(params.roomId), JSON.stringify(updated), 'EX', LIVE_CACHE_TTL_SEC);
-    } catch {
-      // Ignore cache error; Postgres is the source of truth
+      const tx = redis.multi();
+      tx.rpush(keys.pending(params.roomId), JSON.stringify(message));
+      tx.expire(keys.pending(params.roomId), PENDING_TTL_SEC);
+      tx.set(keys.meta(params.roomId), JSON.stringify(meta), 'EX', PENDING_TTL_SEC);
+      tx.set(
+        keys.flushAt(params.roomId),
+        String(Date.now() + CHAT_FLUSH_DELAY_MS),
+        'EX',
+        PENDING_TTL_SEC,
+        'NX'
+      );
+      tx.sadd(keys.pendingIndex, params.roomId);
+      tx.incr(keys.version(params.roomId));
+      tx.expire(keys.version(params.roomId), VERSION_TTL_SEC);
+      const results = await tx.exec();
+      const version = Number(results?.[5]?.[1] || 1);
+      return { message, version };
+    } catch (redisErr) {
+      console.error('[peer-chat] Redis send failed, falling back to Postgres:', redisErr);
     }
-  } else {
-    const state = getState();
-    const existing = state.live.get(params.roomId) || [];
-    state.live.set(params.roomId, mergeMessages(existing, [message]).slice(-200));
   }
 
-  return message;
-}
-
-function bufferInMemory(
-  roomId: string,
-  meta: PeerRoomMeta,
-  updatedLive: PeerChatMessage[],
-  message: PeerChatMessage
-): number {
-  const state = getState();
-  state.meta.set(roomId, meta);
-  state.live.set(roomId, updatedLive);
-  const pending = state.pending.get(roomId) || [];
-  pending.push(message);
-  state.pending.set(roomId, pending);
-  if (!state.flushAt.has(roomId)) {
-    state.flushAt.set(roomId, Date.now() + CHAT_FLUSH_DELAY_MS);
-  }
-  return pending.length;
+  await directInsertPeerMessage(meta, message);
+  return { message, version: 0 };
 }

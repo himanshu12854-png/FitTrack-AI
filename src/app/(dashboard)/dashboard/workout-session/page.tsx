@@ -224,13 +224,31 @@ export default function WorkoutSessionPage() {
   const handleSaveSession = async (markComplete = false) => {
     if (!session) return;
 
+    const invalidExercise = session.exercises.find((ex) => ex.exerciseName.trim().length < 2);
+    if (invalidExercise) {
+      toast({
+        title: 'Invalid exercise name',
+        description: 'Every exercise name must be at least 2 characters.',
+        variant: 'error',
+      });
+      return;
+    }
+
+    const sanitizedSession = {
+      ...session,
+      exercises: session.exercises.map((ex) => ({
+        ...ex,
+        exerciseName: ex.exerciseName.trim(),
+      })),
+    };
+
     try {
       setSaving(true);
       const res = await fetch('/api/workouts/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...session,
+          ...sanitizedSession,
           date: currentDate,
           isCompleted: markComplete ? true : session.isCompleted,
         }),
@@ -462,9 +480,18 @@ export default function WorkoutSessionPage() {
                   type="text"
                   value={exercise.exerciseName}
                   onChange={(e) => handleRenameExercise(exIndex, e.target.value)}
-                  className="text-base font-bold text-slate-900 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-emerald-600 focus:outline-none w-full"
+                  className={`text-base font-bold text-slate-900 bg-transparent border-b focus:outline-none w-full ${
+                    exercise.exerciseName.trim().length < 2
+                      ? 'border-rose-400 focus:border-rose-600'
+                      : 'border-transparent hover:border-slate-300 focus:border-emerald-600'
+                  }`}
                   aria-label="Exercise name"
                 />
+                {exercise.exerciseName.trim().length < 2 && (
+                  <p className="text-[11px] text-rose-600 mt-1">
+                    Exercise name must be at least 2 characters.
+                  </p>
+                )}
                 {exercise.muscleGroup && (
                   <span className="text-xs font-medium text-slate-500 block mt-0.5">
                     Target: {exercise.muscleGroup}

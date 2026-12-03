@@ -17,6 +17,7 @@ import {
 import Link from 'next/link';
 import { IWorkoutPlan, IWorkoutDay, IExercise } from '@/types';
 import { getCached, setCached, invalidateCachePrefix } from '@/lib/client-cache';
+import { useToast } from '@/components/ui/Toast';
 
 const PRESET_SPLITS = [
   {
@@ -138,6 +139,7 @@ const PRESET_SPLITS = [
 const WEEK_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 export default function WorkoutPlannerPage() {
+  const { toast } = useToast();
   const [plan, setPlan] = useState<Partial<IWorkoutPlan> | null>(() => {
     const cached = getCached<Partial<IWorkoutPlan>>('workout-plan', 60000);
     return cached ? cached.data : null;
@@ -249,10 +251,35 @@ export default function WorkoutPlannerPage() {
   };
 
   const handleSavePlan = async () => {
-    if (!plan?.name) {
-      alert('Please enter a plan name.');
+    if (!plan?.name?.trim() || plan.name.trim().length < 2) {
+      toast({
+        title: 'Invalid plan name',
+        description: 'Plan name must be at least 2 characters.',
+        variant: 'error',
+      });
       return;
     }
+
+    const days = plan.days || [];
+    const hasInvalidExercise = days.some((day) =>
+      day.exercises.some((ex) => ex.name.trim().length < 2)
+    );
+    if (hasInvalidExercise) {
+      toast({
+        title: 'Invalid exercise name',
+        description: 'Every exercise name must be at least 2 characters.',
+        variant: 'error',
+      });
+      return;
+    }
+
+    const sanitizedDays = days.map((day) => ({
+      ...day,
+      exercises: day.exercises.map((ex) => ({
+        ...ex,
+        name: ex.name.trim(),
+      })),
+    }));
 
     try {
       setSaving(true);
@@ -260,9 +287,9 @@ export default function WorkoutPlannerPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: plan.name,
+          name: plan.name.trim(),
           description: plan.description || '',
-          days: plan.days,
+          days: sanitizedDays,
           isActive: true,
           createdBy: 'user',
         }),
@@ -446,8 +473,17 @@ export default function WorkoutPlannerPage() {
                               onChange={(e) =>
                                 handleExerciseChange(dayIndex, exIndex, 'name', e.target.value)
                               }
-                              className="w-full px-2.5 py-1.5 font-semibold text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                              className={`w-full px-2.5 py-1.5 font-semibold text-slate-900 bg-white border rounded-lg focus:outline-none focus:ring-1 ${
+                                exercise.name.trim().length < 2
+                                  ? 'border-rose-400 focus:ring-rose-500'
+                                  : 'border-slate-200 focus:ring-emerald-500'
+                              }`}
                             />
+                            {exercise.name.trim().length < 2 && (
+                              <p className="text-[11px] text-rose-600 mt-1">
+                                Exercise name must be at least 2 characters.
+                              </p>
+                            )}
                           </div>
 
                           <div>

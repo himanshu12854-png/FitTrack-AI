@@ -24,6 +24,7 @@ export async function GET() {
     if (error.message === 'Unauthorized') {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    console.error('[api/chat/communities] GET error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to load communities' },
       { status: 500 }
@@ -60,6 +61,7 @@ export async function POST(req: Request) {
     if (error.message === 'Unauthorized') {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    console.error('[api/chat/communities] POST error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to create community' },
       { status: 500 }

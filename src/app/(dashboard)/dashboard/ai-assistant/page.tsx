@@ -29,8 +29,10 @@ export default function AIAssistantPage() {
   const [messages, setMessages] = useState<IAIMessage[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const streamTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Builder State
   const [builderPrompt, setBuilderPrompt] = useState('');
@@ -71,8 +73,64 @@ export default function AIAssistantPage() {
   }, []);
 
   useEffect(() => {
+    return () => {
+      if (streamTimerRef.current) clearInterval(streamTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, chatLoading]);
+  }, [messages, chatLoading, isStreaming]);
+
+  const streamAssistantReply = useCallback(
+    (fullText: string, finalHistory: IAIMessage[]) => {
+      if (streamTimerRef.current) {
+        clearInterval(streamTimerRef.current);
+        streamTimerRef.current = null;
+      }
+
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReducedMotion || !fullText) {
+        setMessages(finalHistory);
+        setIsStreaming(false);
+        return;
+      }
+
+      // Tokenize by word + whitespace so formatting & line breaks stream naturally
+      const tokens = fullText.match(/\S+\s*/g) || [fullText];
+      let index = 0;
+      const baseHistory = finalHistory.slice(0, -1);
+      const lastMsg = finalHistory[finalHistory.length - 1];
+
+      setIsStreaming(true);
+      setMessages([
+        ...baseHistory,
+        { ...lastMsg, content: '' },
+      ]);
+
+      streamTimerRef.current = setInterval(() => {
+        index = Math.min(tokens.length, index + 2);
+        const partial = tokens.slice(0, index).join('');
+        setMessages([
+          ...baseHistory,
+          { ...lastMsg, content: partial },
+        ]);
+
+        if (index >= tokens.length) {
+          if (streamTimerRef.current) {
+            clearInterval(streamTimerRef.current);
+            streamTimerRef.current = null;
+          }
+          setMessages(finalHistory);
+          setIsStreaming(false);
+        }
+      }, 24);
+    },
+    []
+  );
 
   const sendToAgent = useCallback(
     async (userText: string): Promise<string> => {
@@ -102,24 +160,27 @@ export default function AIAssistantPage() {
         if (!res.ok) throw new Error(json.error || 'Failed to send message');
 
         setConversationId(json.data.conversationId);
-        setMessages(json.data.history);
-        return typeof json.data.message === 'string' ? json.data.message : '';
+        const replyText = typeof json.data.message === 'string' ? json.data.message : '';
+        streamAssistantReply(replyText, json.data.history || []);
+        return replyText;
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : 'Unable to connect to AI server.';
+        if (process.env.NODE_ENV === 'development') {
+          console.error('AI chat error:', err);
+        }
         setMessages((prev) => [
           ...prev,
           {
             role: 'assistant',
-            content: `⚠️ Error: ${message}`,
+            content: 'Sorry, I could not reach the AI coach right now. Please try again in a moment.',
             timestamp: new Date().toISOString(),
           },
         ]);
-        throw err instanceof Error ? err : new Error(message);
+        throw err instanceof Error ? err : new Error('Unable to connect to AI coach.');
       } finally {
         setChatLoading(false);
       }
     },
-    [conversationId]
+    [conversationId, streamAssistantReply]
   );
 
   const voice = useVoiceAssistant({
@@ -306,8 +367,8 @@ export default function AIAssistantPage() {
   return (
     <div className="space-y-6">
       {/* Header Tabs */}
-      <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-xs flex items-center justify-between">
-        <div className="flex items-center gap-2">
+      <div className="bg-white rounded-2xl p-3 sm:p-4 border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setActiveTab('chat')}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${
@@ -410,6 +471,9 @@ export default function AIAssistantPage() {
                     }`}
                   >
                     {msg.content}
+                    {isStreaming && idx === messages.length - 1 && msg.role === 'assistant' && (
+                      <span className="inline-block w-1.5 h-4 ml-1 align-middle bg-emerald-600 animate-pulse" />
+                    )}
                   </div>
 
                   {msg.role === 'user' && (

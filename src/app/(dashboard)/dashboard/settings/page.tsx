@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Settings, Lock, Globe, Save, CheckCircle2, RefreshCw } from 'lucide-react';
-import { useSession } from 'next-auth/react';
+import { Settings, Lock, Globe, Save, CheckCircle2, RefreshCw, Trash2, AlertTriangle } from 'lucide-react';
+import { signOut, useSession } from 'next-auth/react';
 
 export default function SettingsPage() {
   const { data: session } = useSession();
@@ -35,6 +35,46 @@ export default function SettingsPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeleteError(null);
+
+    if (deleteConfirmText.trim() !== 'DELETE') {
+      setDeleteError('Please type DELETE to confirm.');
+      return;
+    }
+    if (!deletePassword) {
+      setDeleteError('Please enter your current password.');
+      return;
+    }
+
+    try {
+      setDeletingAccount(true);
+      const res = await fetch('/api/user/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          password: deletePassword,
+          confirmation: 'DELETE',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Unable to delete account.');
+      }
+      await signOut({ callbackUrl: '/login?deleted=1' });
+    } catch (err: any) {
+      setDeleteError(err.message || 'Unable to delete account right now.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   const handleUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -215,13 +255,111 @@ export default function SettingsPage() {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition shadow-xs disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition shadow-xs disabled:opacity-50"
           >
             {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             <span>{saving ? 'Updating...' : 'Save Settings'}</span>
           </button>
         </div>
       </form>
+
+      {/* Danger Zone */}
+      <div className="bg-white rounded-2xl p-6 border border-rose-200 shadow-xs space-y-3">
+        <div className="flex items-center gap-2 text-rose-700">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <h2 className="text-base font-bold">Danger Zone</h2>
+        </div>
+        <p className="text-xs text-slate-600 leading-relaxed">
+          Permanently delete your FitTrack AI account, including your profile, food logs, workout
+          history, and AI conversations. This action cannot be undone.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setDeleteModalOpen(true);
+            setDeleteError(null);
+            setDeletePassword('');
+            setDeleteConfirmText('');
+          }}
+          className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold transition"
+        >
+          <Trash2 className="w-4 h-4" />
+          <span>Delete My Account</span>
+        </button>
+      </div>
+
+      {deleteModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-2 text-rose-700">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 id="delete-account-title" className="text-base font-bold">
+                Delete your account?
+              </h3>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              This permanently removes your account and all personal fitness data. Enter your
+              password and type <span className="font-bold text-slate-900">DELETE</span> to confirm.
+            </p>
+
+            {deleteError && (
+              <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {deleteError}
+              </div>
+            )}
+
+            <form onSubmit={handleDeleteAccount} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Type DELETE to confirm
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={deletingAccount}
+                  onClick={() => setDeleteModalOpen(false)}
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={deletingAccount}
+                  className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {deletingAccount ? 'Deleting...' : 'Permanently Delete'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

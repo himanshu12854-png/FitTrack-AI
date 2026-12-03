@@ -33,10 +33,11 @@ export async function POST(req: Request) {
       data: result,
     });
   } catch (error) {
+    console.error('[api/chat/flush] POST error:', error);
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : 'Flush failed',
+        error: 'Failed to flush pending messages',
       },
       { status: 500 }
     );

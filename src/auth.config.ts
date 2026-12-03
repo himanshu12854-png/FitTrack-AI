@@ -14,6 +14,9 @@ const authConfig = {
   },
   session: {
     strategy: 'jwt',
+    // Persist session cookie across browser restarts for 30 days
+    maxAge: 30 * 24 * 60 * 60,
+    updateAge: 24 * 60 * 60,
   },
   callbacks: {
     async jwt({ token, user, trigger, session }) {

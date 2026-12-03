@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
@@ -20,6 +20,7 @@ import {
 import CalorieRing from '@/components/ui/CalorieRing';
 import LazySection from '@/components/ui/LazySection';
 import MotivationalQuote from '@/components/ui/MotivationalQuote';
+import { invalidateCachePrefix } from '@/lib/client-cache';
 
 const WeeklyCalorieChart = dynamic(
   () => import('@/components/charts/WeeklyCalorieChart'),
@@ -90,6 +91,60 @@ export default function DashboardView({
   // Summary arrives pre-rendered from the server; only details are fetched.
   const [data, setData] = useState<DashboardStats | null>(initialData);
   const [detailsLoading, setDetailsLoading] = useState(false);
+  const [isDemoSeeded, setIsDemoSeeded] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoMessage, setDemoMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetch('/api/demo')
+      .then((res) => res.json())
+      .then((json) => {
+        if (json?.success) setIsDemoSeeded(Boolean(json.data?.isDemoSeeded));
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleLoadDemo = async () => {
+    try {
+      setDemoBusy(true);
+      setDemoMessage(null);
+      const res = await fetch('/api/demo', { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error('Could not load demo data.');
+      }
+      setIsDemoSeeded(true);
+      invalidateCachePrefix('dashboard');
+      invalidateCachePrefix('diet-');
+      invalidateCachePrefix('workout-');
+      window.location.reload();
+    } catch {
+      setDemoMessage('Unable to load demo data right now. Please try again.');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const handleClearDemo = async () => {
+    try {
+      setDemoBusy(true);
+      setDemoMessage(null);
+      const res = await fetch('/api/demo', { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error('Could not clear demo data.');
+      }
+      setIsDemoSeeded(false);
+      invalidateCachePrefix('dashboard');
+      invalidateCachePrefix('diet-');
+      invalidateCachePrefix('workout-');
+      window.location.reload();
+    } catch {
+      setDemoMessage('Unable to clear demo data right now. Please try again.');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
 
   const fetchDashboardDetails = useCallback(async () => {
     try {
@@ -184,20 +239,58 @@ export default function DashboardView({
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
           <Link
             href="/dashboard/workout-session"
-            className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition"
+            className="min-h-[44px] inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold transition"
           >
             <Dumbbell className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>Today&apos;s Workout</span>
           </Link>
           <Link
             href="/dashboard/calories"
-            className="inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition shadow-xs"
+            className="min-h-[44px] inline-flex flex-1 sm:flex-initial items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition shadow-xs"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span>Add Meal</span>
           </Link>
         </div>
       </motion.div>
+
+      {/* Empty Dashboard / Demo Data Controls */}
+      {(isDemoSeeded || (data.calories.consumed === 0 && data.workout.weeklyCompleted === 0)) && (
+        <div className="bg-emerald-50/80 border border-emerald-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-bold text-emerald-950">
+              {isDemoSeeded ? 'Demo data is active' : 'Your dashboard is empty'}
+            </p>
+            <p className="text-xs text-emerald-800/80 mt-0.5">
+              {isDemoSeeded
+                ? 'Explore meals, 5 workout sessions, Bench/Squat/Deadlift PRs, and community chat — or clear it anytime.'
+                : 'Load realistic meals, 5 workout sessions, PRs (Bench Press, Squat, Deadlift), and sample community messages.'}
+            </p>
+            {demoMessage && <p className="text-xs text-rose-700 font-medium mt-1">{demoMessage}</p>}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {!isDemoSeeded ? (
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={handleLoadDemo}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition disabled:opacity-50"
+              >
+                {demoBusy ? 'Loading...' : 'Load demo data'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={handleClearDemo}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold transition disabled:opacity-50"
+              >
+                {demoBusy ? 'Clearing...' : 'Clear demo data'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Primary Metrics Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6">

@@ -12,6 +12,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 const sendSchema = z.object({
+  id: z.string().uuid().optional(),
   content: z
     .string()
     .trim()
@@ -20,16 +21,23 @@ const sendSchema = z.object({
 });
 
 /**
- * GET /api/chat/communities/[id]/messages
+ * GET /api/chat/communities/[id]/messages?since=<iso>&version=<number>
  */
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
     const sessionUser = await requireAuth();
     const userId = sessionUser.id!;
     const { id } = await context.params;
+    const { searchParams } = new URL(req.url);
+    const since = searchParams.get('since')?.trim() || null;
+    const rawVersion = searchParams.get('version');
+    const clientVersion =
+      rawVersion !== null && rawVersion !== '' && !Number.isNaN(Number(rawVersion))
+        ? Number(rawVersion)
+        : null;
 
     const member = await isCommunityMember(id, userId);
     if (!member) {
@@ -39,12 +47,20 @@ export async function GET(
       );
     }
 
-    const messages = await getCommunityMessages(id);
-    return NextResponse.json({ success: true, data: { messages } });
+    const result = await getCommunityMessages(id, { since, clientVersion });
+    return NextResponse.json({
+      success: true,
+      data: {
+        unchanged: result.unchanged,
+        version: result.version,
+        messages: result.messages,
+      },
+    });
   } catch (error: any) {
     if (error.message === 'Unauthorized') {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    console.error('[api/chat/communities/[id]/messages] GET error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to load community messages' },
       { status: 500 }
@@ -84,7 +100,9 @@ export async function POST(
     await connectDB();
     const dbUser = await User.findById(userId).select('name username').lean();
 
+    // HOOK: Content moderation / profanity filter can run here before persisting.
     const message = await sendCommunityMessage({
+      id: parsed.data.id,
       communityId: id,
       senderId: userId,
       senderName: dbUser?.name || sessionUser.name || 'Athlete',
@@ -97,6 +115,7 @@ export async function POST(
     if (error.message === 'Unauthorized') {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
+    console.error('[api/chat/communities/[id]/messages] POST error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to send community message' },
       { status: 500 }
