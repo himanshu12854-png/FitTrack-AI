@@ -87,7 +87,7 @@ export function useVoiceAssistant({
   onSendToAgent,
   onTranscriptUpdate,
   pauseDelayMs = 1500,
-  lang = 'en-US',
+  lang = 'en-IN',
 }: UseVoiceAssistantOptions) {
   const isClient = useIsClient();
   const sttSupported = isClient ? Boolean(getSpeechRecognitionCtor()) : true;
@@ -108,12 +108,12 @@ export function useVoiceAssistant({
   });
 
   const [speechRate, setSpeechRate] = useState<number>(() => {
-    if (typeof window === 'undefined') return 1;
+    if (typeof window === 'undefined') return 1.1;
     try {
       const saved = Number.parseFloat(localStorage.getItem(STORAGE_KEYS.rate) ?? '');
-      return !Number.isNaN(saved) && saved >= 0.6 && saved <= 1.75 ? saved : 1;
+      return !Number.isNaN(saved) && saved >= 0.6 && saved <= 1.75 ? saved : 1.1;
     } catch {
-      return 1;
+      return 1.1;
     }
   });
 
@@ -148,15 +148,31 @@ export function useVoiceAssistant({
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
 
     const loadVoices = () => {
-      const list = window.speechSynthesis.getVoices();
-      if (list.length === 0) return;
-      setVoices(list);
+      const allVoices = window.speechSynthesis.getVoices();
+      if (allVoices.length === 0) return;
+
+      const normalizeLang = (l: string) => l.replace('_', '-').toLowerCase();
+      const indianVoices = allVoices.filter((v) => {
+        const l = normalizeLang(v.lang);
+        return l === 'en-in' || l === 'hi-in';
+      });
+
+      const list =
+        indianVoices.length > 0
+          ? indianVoices
+          : allVoices.filter((v) => {
+              const l = normalizeLang(v.lang);
+              return l.startsWith('en') || l.startsWith('hi');
+            });
+
+      setVoices(list.length > 0 ? list : allVoices);
       setSelectedVoiceURI((prev) => {
         if (prev && list.some((v) => v.voiceURI === prev)) return prev;
         const defaultVoice =
-          list.find((v) => v.lang.startsWith('en') && v.default) ??
-          list.find((v) => v.lang.startsWith('en')) ??
-          list[0];
+          list.find((v) => normalizeLang(v.lang) === 'en-in') ??
+          list.find((v) => normalizeLang(v.lang) === 'hi-in') ??
+          list[0] ??
+          allVoices[0];
         return defaultVoice?.voiceURI ?? '';
       });
     };

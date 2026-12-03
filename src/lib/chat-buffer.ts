@@ -5,6 +5,8 @@ import { getRedisClient } from '@/lib/redis';
 export const CHAT_FLUSH_DELAY_MS = 8_000; // 8 seconds in Redis before batch-flushing to Postgres
 const PENDING_TTL_SEC = 60 * 60;
 const VERSION_TTL_SEC = 60 * 60 * 24;
+const CHAT_RETENTION_MS = 24 * 60 * 60 * 1000;
+const CLEANUP_COOLDOWN_MS = 60_000;
 
 export interface PeerChatMessage {
   id: string;
@@ -25,7 +27,31 @@ export interface PeerRoomMeta {
 
 const globalForPeerChat = globalThis as unknown as {
   peerChatFlushing?: Set<string>;
+  lastPeerCleanupAt?: number;
 };
+
+async function cleanupExpiredPeerChats(): Promise<void> {
+  const now = Date.now();
+  if (
+    globalForPeerChat.lastPeerCleanupAt &&
+    now - globalForPeerChat.lastPeerCleanupAt < CLEANUP_COOLDOWN_MS
+  ) {
+    return;
+  }
+  globalForPeerChat.lastPeerCleanupAt = now;
+  try {
+    await ensureChatSchema();
+    const pool = getNeonPool();
+    await pool.query(
+      `DELETE FROM peer_chat_messages WHERE created_at < NOW() - INTERVAL '24 hours'`
+    );
+    await pool.query(
+      `DELETE FROM peer_chat_rooms WHERE last_message_at < NOW() - INTERVAL '24 hours'`
+    );
+  } catch (err) {
+    console.error('[peer-chat] 24h cleanup error:', err);
+  }
+}
 
 function getFlushingSet(): Set<string> {
   if (!globalForPeerChat.peerChatFlushing) {
@@ -261,6 +287,7 @@ export async function flushDuePeerRooms(targetRoomId?: string): Promise<{
   flushedRooms: number;
   flushedMessages: number;
 }> {
+  void cleanupExpiredPeerChats();
   const redis = getRedisClient();
   if (!redis) return { flushedRooms: 0, flushedMessages: 0 };
 
@@ -439,7 +466,9 @@ export async function getPeerRoomMessages(
     };
   }
 
-  const pendingAll = await readPendingMessages(roomId);
+  const pendingAll = (await readPendingMessages(roomId)).filter(
+    (m) => Date.now() - Date.parse(m.createdAt) < CHAT_RETENTION_MS
+  );
   const sinceIso = options.since && !Number.isNaN(Date.parse(options.since))
     ? new Date(options.since).toISOString()
     : null;
@@ -462,7 +491,9 @@ export async function getPeerRoomMessages(
       }>(
         `SELECT id, room_id, sender_id, sender_name, content, created_at
          FROM peer_chat_messages
-         WHERE room_id = $1 AND created_at > $2::timestamptz
+         WHERE room_id = $1
+           AND created_at > $2::timestamptz
+           AND created_at >= NOW() - INTERVAL '24 hours'
          ORDER BY created_at ASC
          LIMIT 200`,
         [roomId, sinceIso]
@@ -478,6 +509,7 @@ export async function getPeerRoomMessages(
         `SELECT id, room_id, sender_id, sender_name, content, created_at
          FROM peer_chat_messages
          WHERE room_id = $1
+           AND created_at >= NOW() - INTERVAL '24 hours'
          ORDER BY created_at ASC
          LIMIT 200`,
         [roomId]

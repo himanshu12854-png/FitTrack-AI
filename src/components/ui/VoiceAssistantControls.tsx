@@ -325,11 +325,15 @@ export default function VoiceAssistantControls({
                   onChange={(e) => onVoiceChange(e.target.value)}
                   className="min-h-[44px] px-2.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-800"
                 >
-                  {voices.map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))}
+                  {voices.map((v) => {
+                    const norm = v.lang.replace('_', '-').toLowerCase();
+                    const tag = norm === 'hi-in' ? 'Hindi (India)' : norm === 'en-in' ? 'English (India)' : v.lang;
+                    return (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {tag} — {v.name}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
 

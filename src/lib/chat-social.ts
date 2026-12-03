@@ -6,7 +6,35 @@ import { isUserAdmin } from '@/lib/auth-utils';
 import { getRedisClient } from '@/lib/redis';
 
 const COMMUNITY_VERSION_TTL_SEC = 60 * 60 * 24;
+const COMMUNITY_MEMBER_TTL_SEC = 60;
+const CLEANUP_COOLDOWN_MS = 60_000;
 const communityVersionKey = (communityId: string) => `comm:room:${communityId}:ver`;
+const communityMemberKey = (communityId: string, userId: string) =>
+  `comm:member:${communityId}:${userId}`;
+
+const globalForCommunityCleanup = globalThis as unknown as {
+  lastCommunityCleanupAt?: number;
+};
+
+async function cleanupExpiredCommunityChats(): Promise<void> {
+  const now = Date.now();
+  if (
+    globalForCommunityCleanup.lastCommunityCleanupAt &&
+    now - globalForCommunityCleanup.lastCommunityCleanupAt < CLEANUP_COOLDOWN_MS
+  ) {
+    return;
+  }
+  globalForCommunityCleanup.lastCommunityCleanupAt = now;
+  try {
+    await ensureChatSchema();
+    const pool = getNeonPool();
+    await pool.query(
+      `DELETE FROM chat_community_messages WHERE created_at < NOW() - INTERVAL '24 hours'`
+    );
+  } catch (err) {
+    console.error('[community-chat] 24h cleanup error:', err);
+  }
+}
 
 export interface BlockStatus {
   isBlockedByMe: boolean;
@@ -253,16 +281,35 @@ export async function leaveCommunity(communityId: string, userId: string): Promi
     `DELETE FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
     [communityId, userId]
   );
+  const redis = getRedisClient();
+  if (redis) {
+    await redis.del(communityMemberKey(communityId, userId)).catch(() => {});
+  }
 }
 
 export async function isCommunityMember(communityId: string, userId: string): Promise<boolean> {
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      const cached = await redis.get(communityMemberKey(communityId, userId));
+      if (cached === '1') return true;
+    } catch {
+      // Fall through to Postgres
+    }
+  }
+
   await ensureChatSchema();
   const pool = getNeonPool();
   const res = await pool.query(
     `SELECT 1 FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
     [communityId, userId]
   );
-  if ((res.rowCount || 0) > 0) return true;
+  if ((res.rowCount || 0) > 0) {
+    if (redis) {
+      void redis.set(communityMemberKey(communityId, userId), '1', 'EX', COMMUNITY_MEMBER_TTL_SEC).catch(() => {});
+    }
+    return true;
+  }
 
   const admin = await isUserAdmin(userId).catch(() => false);
   if (admin) {
@@ -272,6 +319,9 @@ export async function isCommunityMember(communityId: string, userId: string): Pr
        ON CONFLICT (community_id, user_id) DO NOTHING`,
       [communityId, userId]
     );
+    if (redis) {
+      void redis.set(communityMemberKey(communityId, userId), '1', 'EX', COMMUNITY_MEMBER_TTL_SEC).catch(() => {});
+    }
     return true;
   }
   return false;
@@ -306,6 +356,7 @@ export async function getCommunityMessages(
     return { unchanged: true, version: redisVersion, messages: [] };
   }
 
+  void cleanupExpiredCommunityChats();
   await ensureChatSchema();
   const pool = getNeonPool();
   const sinceIso =
@@ -325,7 +376,9 @@ export async function getCommunityMessages(
       }>(
         `SELECT id, community_id, sender_id, sender_name, sender_username, content, created_at
          FROM chat_community_messages
-         WHERE community_id = $1 AND created_at > $2::timestamptz
+         WHERE community_id = $1
+           AND created_at > $2::timestamptz
+           AND created_at >= NOW() - INTERVAL '24 hours'
          ORDER BY created_at ASC
          LIMIT 200`,
         [communityId, sinceIso]
@@ -342,6 +395,7 @@ export async function getCommunityMessages(
         `SELECT id, community_id, sender_id, sender_name, sender_username, content, created_at
          FROM chat_community_messages
          WHERE community_id = $1
+           AND created_at >= NOW() - INTERVAL '24 hours'
          ORDER BY created_at ASC
          LIMIT 200`,
         [communityId]

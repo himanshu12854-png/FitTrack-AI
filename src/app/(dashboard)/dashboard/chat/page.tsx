@@ -202,6 +202,9 @@ export default function CommunityChatPage() {
   const roomVersionRef = useRef<number | null>(null);
   const lastMessageAtRef = useRef<string | null>(null);
   const resetBackoffRef = useRef<(() => void) | null>(null);
+  const threadCacheRef = useRef<
+    Map<string, { messages: PeerMessage[]; version: number | null; lastMessageAt: string | null }>
+  >(new Map());
 
   const loadChatHistory = useCallback(async (showSpinner = false) => {
     try {
@@ -439,9 +442,15 @@ export default function CommunityChatPage() {
         for (const m of serverMessages) {
           byId.set(m.id, m);
         }
-        return Array.from(byId.values()).sort(
+        const next = Array.from(byId.values()).sort(
           (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
+        threadCacheRef.current.set(`peer:${peerId}`, {
+          messages: next,
+          version: roomVersionRef.current,
+          lastMessageAt: lastMessageAtRef.current,
+        });
+        return next;
       });
 
       setHistoryUsers((prev) =>
@@ -511,9 +520,15 @@ export default function CommunityChatPage() {
         for (const m of serverMessages) {
           byId.set(m.id, m);
         }
-        return Array.from(byId.values()).sort(
+        const next = Array.from(byId.values()).sort(
           (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
         );
+        threadCacheRef.current.set(`comm:${communityId}`, {
+          messages: next,
+          version: roomVersionRef.current,
+          lastMessageAt: lastMessageAtRef.current,
+        });
+        return next;
       });
 
       return serverMessages.length > 0;
@@ -534,9 +549,19 @@ export default function CommunityChatPage() {
     const isComm = activeTab === 'communities' && Boolean(selectedCommunity?.id);
     if (!isPeer && !isComm) return;
 
-    setMessages([]);
-    roomVersionRef.current = null;
-    lastMessageAtRef.current = null;
+    const cacheKey = isPeer
+      ? `peer:${selectedUser!.id}`
+      : `comm:${selectedCommunity!.id}`;
+    const cached = threadCacheRef.current.get(cacheKey);
+    if (cached) {
+      setMessages(cached.messages);
+      roomVersionRef.current = cached.version;
+      lastMessageAtRef.current = cached.lastMessageAt;
+    } else {
+      setMessages([]);
+      roomVersionRef.current = null;
+      lastMessageAtRef.current = null;
+    }
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -554,9 +579,10 @@ export default function CommunityChatPage() {
         return;
       }
 
+      const showInitialLoader = isInitial && !cached;
       const hasNew = isPeer
-        ? await fetchPeerMessages(selectedUser!.id, isInitial)
-        : await fetchCommunityMessages(selectedCommunity!.id, isInitial);
+        ? await fetchPeerMessages(selectedUser!.id, showInitialLoader)
+        : await fetchCommunityMessages(selectedCommunity!.id, showInitialLoader);
 
       if (cancelled) return;
       if (hasNew || isInitial) {
@@ -914,6 +940,9 @@ export default function CommunityChatPage() {
             Search athletes by username, check fitness profiles, or join fitness communities.
           </p>
         </div>
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-medium">
+          Messages auto-delete after 24h
+        </span>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-12 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs min-h-[580px]">

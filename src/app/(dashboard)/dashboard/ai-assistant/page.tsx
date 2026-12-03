@@ -112,7 +112,7 @@ export default function AIAssistantPage() {
       ]);
 
       streamTimerRef.current = setInterval(() => {
-        index = Math.min(tokens.length, index + 2);
+        index = Math.min(tokens.length, index + 1);
         const partial = tokens.slice(0, index).join('');
         setMessages([
           ...baseHistory,
@@ -127,7 +127,7 @@ export default function AIAssistantPage() {
           setMessages(finalHistory);
           setIsStreaming(false);
         }
-      }, 24);
+      }, 42);
     },
     []
   );
