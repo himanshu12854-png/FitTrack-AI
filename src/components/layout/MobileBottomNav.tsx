@@ -5,9 +5,9 @@ import { usePathname } from 'next/navigation';
 import {
   LayoutDashboard,
   Utensils,
-  Dumbbell,
   PlayCircle,
   Sparkles,
+  Lock,
 } from 'lucide-react';
 
 export default function MobileBottomNav() {
@@ -17,7 +17,7 @@ export default function MobileBottomNav() {
     { name: 'Home', href: '/dashboard', icon: LayoutDashboard },
     { name: 'Calories', href: '/dashboard/calories', icon: Utensils },
     { name: 'Session', href: '/dashboard/workout-session', icon: PlayCircle },
-    { name: 'Splits', href: '/dashboard/workouts', icon: Dumbbell },
+    { name: 'Communities', href: '/dashboard/communities', icon: Lock },
     { name: 'AI Coach', href: '/dashboard/ai-assistant', icon: Sparkles },
   ];
 
