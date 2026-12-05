@@ -1,0 +1,11 @@
+[[redirects]]
+  from = "/__/auth/*"
+  to = "https://fittrack-ai-1d96c.firebaseapp.com/__/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/__/firebase/init.json"
+  to = "https://fittrack-ai-1d96c.firebaseapp.com/__/firebase/init.json"
+  status = 200
+  force = true
