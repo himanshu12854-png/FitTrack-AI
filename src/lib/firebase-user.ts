@@ -1,6 +1,6 @@
 import { connectDB } from './db';
 import User, { type IUser } from '@/models/User';
-import { verifyFirebaseIdToken } from './firebase-admin';
+import { verifyFirebaseIdToken } from './firebase-verify';
 
 /**
  * Verifies a Firebase ID token and finds or creates the corresponding MongoDB user.
