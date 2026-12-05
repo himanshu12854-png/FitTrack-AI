@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
+import { signOutFirebase } from '@/lib/firebase-client';
 import {
   LayoutDashboard,
   Utensils,
@@ -11,6 +12,7 @@ import {
   TrendingUp,
   Sparkles,
   MessageSquare,
+  Lock,
   User,
   Settings,
   LogOut,
@@ -29,6 +31,7 @@ export default function DashboardSidebar() {
     { name: 'Progress Analytics', href: '/dashboard/progress', icon: TrendingUp },
     { name: 'AI Coach & Builder', href: '/dashboard/ai-assistant', icon: Sparkles },
     { name: 'Community Chat', href: '/dashboard/chat', icon: MessageSquare },
+    { name: 'Private Communities', href: '/dashboard/communities', icon: Lock },
     { name: 'Fitness Profile', href: '/dashboard/profile', icon: User },
     { name: 'Account Settings', href: '/dashboard/settings', icon: Settings },
   ];
@@ -91,7 +94,10 @@ export default function DashboardSidebar() {
             </div>
           </div>
           <button
-            onClick={() => signOut({ callbackUrl: '/login' })}
+            onClick={async () => {
+              await signOutFirebase();
+              await signOut({ callbackUrl: '/login' });
+            }}
             className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
             title="Log Out"
           >

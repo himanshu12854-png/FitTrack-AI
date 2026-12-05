@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { requireAdmin } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import User from '@/models/User';
-import { ensureAdminInAllCommunities } from '@/lib/chat-social';
 
 export const dynamic = 'force-dynamic';
 
@@ -58,10 +57,6 @@ export async function POST(
 
     if (!updated) {
       return NextResponse.json({ success: false, error: 'User not found' }, { status: 404 });
-    }
-
-    if (newRole === 'admin') {
-      await ensureAdminInAllCommunities(userId).catch(() => {});
     }
 
     return NextResponse.json({

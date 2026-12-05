@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
-import { isUserAdmin, requireAuth } from '@/lib/auth-utils';
+import { isUserAdmin, isUserSuperadmin, requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import User from '@/models/User';
 import UserFitnessProfile from '@/models/UserFitnessProfile';
@@ -27,7 +27,7 @@ export async function GET(
 
     await connectDB();
 
-    const [user, fitnessProfile, blockStatus, viewerIsAdmin] = await Promise.all([
+    const [user, fitnessProfile, blockStatus, viewerIsAdmin, viewerIsSuperadmin] = await Promise.all([
       User.findById(userId).select('_id name username role image').lean(),
       UserFitnessProfile.findOne({ userId })
         .select(
@@ -41,11 +41,18 @@ export async function GET(
           }))
         : Promise.resolve({ isBlockedByMe: false, hasBlockedMe: false }),
       isUserAdmin(currentUserId).catch(() => false),
+      isUserSuperadmin(currentUserId).catch(() => false),
     ]);
 
     if (!user) {
       return NextResponse.json({ success: false, error: 'User not found' }, { status: 404 });
     }
+
+    // Web-app superadmin/admin always appears as a normal 'user' to everyone else
+    const visibleRole =
+      (user.role === 'superadmin' || user.role === 'admin') && !viewerIsSuperadmin
+        ? 'user'
+        : user.role || 'user';
 
     return NextResponse.json({
       success: true,
@@ -53,8 +60,8 @@ export async function GET(
         id: user._id.toString(),
         name: user.name || 'FitTrack User',
         username: user.username || null,
-        role: user.role || 'user',
-        viewerIsAdmin,
+        role: visibleRole,
+        viewerIsAdmin: viewerIsSuperadmin ? true : viewerIsAdmin,
         image: user.image || null,
         age: fitnessProfile?.age ?? null,
         gender: fitnessProfile?.gender ?? null,

@@ -23,6 +23,14 @@ import {
 import { invalidateCachePrefix } from '@/lib/client-cache';
 import { useToast } from '@/components/ui/Toast';
 import type { ActivityLevel, FitnessGoal, Gender } from '@/models/UserFitnessProfile';
+import {
+  cmToHeight,
+  heightToCm,
+  kgToWeight,
+  weightToKg,
+  type HeightUnit,
+  type WeightUnit,
+} from '@/lib/units';
 
 interface OnboardingFormData {
   gender: Gender;
@@ -134,6 +142,8 @@ export default function OnboardingPage() {
   const [direction, setDirection] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
+  const [heightUnit, setHeightUnit] = useState<HeightUnit>('cm');
+  const [weightUnit, setWeightUnit] = useState<WeightUnit>('kg');
 
   const [formData, setFormData] = useState<OnboardingFormData>({
     gender: 'male',
@@ -448,49 +458,123 @@ export default function OnboardingPage() {
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="onboard-height"
-                    className="block text-sm font-semibold text-slate-700 mb-1.5"
-                  >
-                    Height (cm)
-                  </label>
-                  <input
-                    id="onboard-height"
-                    type="number"
-                    min={50}
-                    max={300}
-                    step="0.5"
-                    value={formData.height || ''}
-                    onChange={(e) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        height: Number(e.target.value),
-                      }))
-                    }
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
-                  />
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label
+                      htmlFor="onboard-height"
+                      className="block text-sm font-semibold text-slate-700"
+                    >
+                      Height
+                    </label>
+                    <select
+                      aria-label="Height unit"
+                      value={heightUnit}
+                      onChange={(e) => setHeightUnit(e.target.value as HeightUnit)}
+                      className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 focus:outline-none"
+                    >
+                      <option value="cm">cm</option>
+                      <option value="mm">mm</option>
+                      <option value="m">m</option>
+                      <option value="in">in</option>
+                      <option value="ft">ft</option>
+                      <option value="ft_in">ft &amp; in</option>
+                    </select>
+                  </div>
+                  {heightUnit === 'ft_in' ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        id="onboard-height"
+                        type="number"
+                        min={1}
+                        max={9}
+                        placeholder="ft"
+                        value={formData.height ? cmToHeight(formData.height, 'ft_in').feet : ''}
+                        onChange={(e) => {
+                          const feet = parseInt(e.target.value, 10) || 0;
+                          const inches = formData.height ? cmToHeight(formData.height, 'ft_in').inches : 0;
+                          try {
+                            const cm = heightToCm({ feet, inches }, 'ft_in');
+                            setFormData((prev) => ({ ...prev, height: cm }));
+                          } catch {}
+                        }}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        max={11}
+                        placeholder="in"
+                        value={formData.height ? cmToHeight(formData.height, 'ft_in').inches : ''}
+                        onChange={(e) => {
+                          const inches = parseInt(e.target.value, 10) || 0;
+                          const feet = formData.height ? cmToHeight(formData.height, 'ft_in').feet : 5;
+                          try {
+                            const cm = heightToCm({ feet, inches }, 'ft_in');
+                            setFormData((prev) => ({ ...prev, height: cm }));
+                          } catch {}
+                        }}
+                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      id="onboard-height"
+                      type="number"
+                      step="any"
+                      value={
+                        formData.height
+                          ? cmToHeight(
+                              formData.height,
+                              heightUnit as Exclude<HeightUnit, 'ft_in'>
+                            )
+                          : ''
+                      }
+                      onChange={(e) => {
+                        const val = parseFloat(e.target.value);
+                        if (!Number.isFinite(val) || val <= 0) return;
+                        try {
+                          const cm = heightToCm(val, heightUnit);
+                          setFormData((prev) => ({ ...prev, height: cm }));
+                        } catch {}
+                      }}
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
+                    />
+                  )}
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="onboard-weight"
-                    className="block text-sm font-semibold text-slate-700 mb-1.5"
-                  >
-                    Weight (kg)
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label
+                      htmlFor="onboard-weight"
+                      className="block text-sm font-semibold text-slate-700"
+                    >
+                      Weight
+                    </label>
+                    <select
+                      aria-label="Weight unit"
+                      value={weightUnit}
+                      onChange={(e) => setWeightUnit(e.target.value as WeightUnit)}
+                      className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 focus:outline-none"
+                    >
+                      <option value="kg">kg</option>
+                      <option value="lb">lb</option>
+                      <option value="g">g</option>
+                      <option value="oz">oz</option>
+                      <option value="st">st</option>
+                    </select>
+                  </div>
                   <input
                     id="onboard-weight"
                     type="number"
-                    min={20}
-                    max={500}
                     step="0.1"
-                    value={formData.weight || ''}
-                    onChange={(e) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        weight: Number(e.target.value),
-                      }))
-                    }
+                    value={formData.weight ? kgToWeight(formData.weight, weightUnit) : ''}
+                    onChange={(e) => {
+                      const val = parseFloat(e.target.value);
+                      if (!Number.isFinite(val) || val <= 0) return;
+                      try {
+                        const kg = weightToKg(val, weightUnit);
+                        setFormData((prev) => ({ ...prev, weight: kg }));
+                      } catch {}
+                    }}
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>

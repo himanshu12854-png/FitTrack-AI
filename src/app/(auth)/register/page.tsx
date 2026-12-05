@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { Activity, ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
+import GoogleSignInButton from '@/components/auth/GoogleSignInButton';
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -140,6 +141,14 @@ export default function RegisterPage() {
           )}
         </button>
       </form>
+
+      <div className="relative flex items-center py-1">
+        <div className="flex-grow border-t border-slate-200" />
+        <span className="shrink mx-3 text-[11px] font-medium text-slate-400 uppercase">or</span>
+        <div className="flex-grow border-t border-slate-200" />
+      </div>
+
+      <GoogleSignInButton onError={(msg) => setError(msg)} />
 
       <div className="pt-4 border-t border-slate-100 text-center text-xs text-slate-500">
         Already have an account?{' '}

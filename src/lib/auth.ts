@@ -4,11 +4,13 @@ import { connectDB } from './db';
 import User from '@/models/User';
 import authConfig from '@/auth.config';
 import { verifyPassword } from './password';
+import { authenticateWithFirebaseToken } from './firebase-user';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
   providers: [
     Credentials({
+      id: 'credentials',
       name: 'credentials',
       credentials: {
         email: { label: 'Email', type: 'email' },
@@ -24,8 +26,6 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         const user = await User.findOne({
           email: (credentials.email as string).toLowerCase().trim(),
         })
-          // One small, indexed query is all credential login needs before
-          // bcrypt verification. Do not hydrate unused account fields.
           .select('_id name username email role image password')
           .lean();
 
@@ -50,6 +50,25 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           role: user.role || 'user',
           image: user.image,
         };
+      },
+    }),
+    Credentials({
+      id: 'firebase',
+      name: 'firebase',
+      credentials: {
+        idToken: { label: 'Firebase ID Token', type: 'text' },
+      },
+      async authorize(credentials) {
+        const idToken = credentials?.idToken;
+        if (!idToken || typeof idToken !== 'string') {
+          return null;
+        }
+        try {
+          return await authenticateWithFirebaseToken(idToken);
+        } catch (err) {
+          console.error('[auth] Firebase token verification failed:', err);
+          return null;
+        }
       },
     }),
   ],

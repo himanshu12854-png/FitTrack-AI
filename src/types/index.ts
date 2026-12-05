@@ -1,5 +1,8 @@
+import type { UnitPreferences } from '@/lib/units';
+
 export type NutrientSource =
   | 'USDA FoodData Central'
+  | 'Open Food Facts'
   | 'Built-in Nutrition DB'
   | 'AI Estimate'
   | 'Manual';
@@ -149,6 +152,7 @@ export interface IUserFitnessProfile {
   carbsTarget: number;
   fatsTarget: number;
   timezone: string;
+  unitPreferences?: UnitPreferences;
   isOnboarded?: boolean;
   createdAt?: string | Date;
   updatedAt?: string | Date;

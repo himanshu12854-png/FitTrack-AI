@@ -121,11 +121,18 @@ export const workoutSessionSchema = z.object({
   notes: z.string().max(1000).optional(),
 });
 
+export const unitPreferencesSchema = z.object({
+  system: z.enum(['metric', 'imperial', 'custom']).default('metric'),
+  heightUnit: z.enum(['cm', 'mm', 'm', 'in', 'ft', 'ft_in']).default('cm'),
+  weightUnit: z.enum(['kg', 'lb', 'g', 'oz', 'st']).default('kg'),
+  foodUnit: z.enum(['g', 'oz', 'lb', 'ml', 'cup', 'tbsp', 'tsp', 'piece']).default('g'),
+});
+
 export const fitnessProfileSchema = z.object({
   age: z.number().int().min(13).max(120).optional(),
   gender: z.enum(['male', 'female', 'other']).optional(),
-  height: z.number().min(50).max(300).optional(),
-  weight: z.number().min(20).max(500).optional(),
+  height: z.number().min(50).max(280).optional(),
+  weight: z.number().min(20).max(450).optional(),
   activityLevel: z.enum(['sedentary', 'light', 'moderate', 'active', 'very_active']).default('moderate'),
   fitnessGoal: z.enum(['lose_weight', 'maintain', 'build_muscle', 'improve_endurance', 'general_fitness']).default('build_muscle'),
   dailyCalorieTarget: z.number().min(800).max(10000).default(2000),
@@ -133,6 +140,7 @@ export const fitnessProfileSchema = z.object({
   carbsTarget: z.number().min(0).max(1000).default(250),
   fatsTarget: z.number().min(0).max(500).default(65),
   timezone: z.string().default('UTC'),
+  unitPreferences: unitPreferencesSchema.optional(),
   isOnboarded: z.boolean().optional(),
 });
 

@@ -4,10 +4,16 @@ import { requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import User from '@/models/User';
 import {
+  deleteCommunityMessage,
+  getCommunityAuthContext,
   getCommunityMessages,
-  isCommunityMember,
   sendCommunityMessage,
 } from '@/lib/chat-social';
+import {
+  canSendCommunityMessage,
+  canViewCommunity,
+  SUPERADMIN_GENERIC_CHAT_LABEL,
+} from '@/lib/community-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,6 +24,10 @@ const sendSchema = z.object({
     .trim()
     .min(1, 'Message cannot be empty')
     .max(2000, 'Message cannot exceed 2000 characters'),
+});
+
+const deleteSchema = z.object({
+  messageId: z.string().min(1),
 });
 
 /**
@@ -39,8 +49,8 @@ export async function GET(
         ? Number(rawVersion)
         : null;
 
-    const member = await isCommunityMember(id, userId);
-    if (!member) {
+    const authCtx = await getCommunityAuthContext(id, userId);
+    if (!canViewCommunity(authCtx)) {
       return NextResponse.json(
         { success: false, error: 'Join this community to view messages' },
         { status: 403 }
@@ -89,24 +99,37 @@ export async function POST(
       );
     }
 
-    const member = await isCommunityMember(id, userId);
-    if (!member) {
+    const authCtx = await getCommunityAuthContext(id, userId);
+    if (!canSendCommunityMessage(authCtx)) {
       return NextResponse.json(
-        { success: false, error: 'Join this community before sending messages' },
+        {
+          success: false,
+          error: authCtx.isSuperadmin
+            ? 'Superadmin is in read-only moderation mode for community chat'
+            : 'Join this community before sending messages',
+        },
         { status: 403 }
       );
     }
 
-    await connectDB();
-    const dbUser = await User.findById(userId).select('name username').lean();
+    let senderName = sessionUser.name || 'Athlete';
+    let senderUsername = '';
+    if (authCtx.isSuperadmin && !authCtx.isMember) {
+      senderName = SUPERADMIN_GENERIC_CHAT_LABEL;
+      senderUsername = 'admin';
+    } else {
+      await connectDB();
+      const dbUser = await User.findById(userId).select('name username').lean();
+      senderName = dbUser?.name || senderName;
+      senderUsername = dbUser?.username || '';
+    }
 
-    // HOOK: Content moderation / profanity filter can run here before persisting.
     const message = await sendCommunityMessage({
       id: parsed.data.id,
       communityId: id,
-      senderId: userId,
-      senderName: dbUser?.name || sessionUser.name || 'Athlete',
-      senderUsername: dbUser?.username || '',
+      senderId: authCtx.isSuperadmin && !authCtx.isMember ? 'platform-admin' : userId,
+      senderName,
+      senderUsername,
       content: parsed.data.content,
     });
 
@@ -118,6 +141,47 @@ export async function POST(
     console.error('[api/chat/communities/[id]/messages] POST error:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to send community message' },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * DELETE /api/chat/communities/[id]/messages
+ * Moderation endpoint for community admin or hidden superadmin.
+ */
+export async function DELETE(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const sessionUser = await requireAuth();
+    const { id } = await context.params;
+    const body = await req.json();
+
+    const parsed = deleteSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, error: 'messageId is required' },
+        { status: 400 }
+      );
+    }
+
+    const deleted = await deleteCommunityMessage(id, parsed.data.messageId, sessionUser.id!);
+    if (!deleted) {
+      return NextResponse.json({ success: false, error: 'Message not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (error: any) {
+    if (error.message === 'Unauthorized') {
+      return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+    }
+    if (error.message === 'Forbidden') {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
+    return NextResponse.json(
+      { success: false, error: 'Failed to delete message' },
       { status: 500 }
     );
   }

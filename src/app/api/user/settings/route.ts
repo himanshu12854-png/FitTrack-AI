@@ -4,12 +4,14 @@ import { connectDB } from '@/lib/db';
 import User from '@/models/User';
 import UserFitnessProfile from '@/models/UserFitnessProfile';
 import { z } from 'zod';
+import { unitPreferencesSchema } from '@/lib/validations';
 
 export const dynamic = 'force-dynamic';
 
 const updateSettingsSchema = z.object({
   name: z.string().min(2).max(50).optional(),
   timezone: z.string().optional(),
+  unitPreferences: unitPreferencesSchema.optional(),
   currentPassword: z.string().optional(),
   newPassword: z.string().min(8).regex(/[A-Z]/).regex(/[a-z]/).regex(/[0-9]/).optional(),
 });
@@ -24,7 +26,7 @@ export async function PUT(req: Request) {
       return NextResponse.json({ success: false, error: validated.error.issues[0].message }, { status: 400 });
     }
 
-    const { name, timezone, currentPassword, newPassword } = validated.data;
+    const { name, timezone, unitPreferences, currentPassword, newPassword } = validated.data;
 
     await connectDB();
 
@@ -51,8 +53,19 @@ export async function PUT(req: Request) {
 
     await user.save();
 
+    const profileUpdates: Record<string, unknown> = {};
     if (timezone) {
-      await UserFitnessProfile.updateOne({ userId: user._id }, { $set: { timezone } });
+      profileUpdates.timezone = timezone;
+    }
+    if (unitPreferences) {
+      profileUpdates.unitPreferences = unitPreferences;
+    }
+    if (Object.keys(profileUpdates).length > 0) {
+      await UserFitnessProfile.updateOne(
+        { userId: user._id },
+        { $set: profileUpdates },
+        { upsert: true }
+      );
     }
 
     return NextResponse.json({

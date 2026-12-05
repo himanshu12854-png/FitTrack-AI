@@ -10,7 +10,16 @@ import {
   Scale,
   Activity,
 } from 'lucide-react';
-import { calculateBMR, calculateTDEE, calculateMacroTargets } from '@/lib/utils';
+import { calculateBMR, calculateTDEE, calculateDailyCalorieGoal, calculateMacroTargets } from '@/lib/utils';
+import {
+  DEFAULT_METRIC_PREFERENCES,
+  cmToHeight,
+  heightToCm,
+  kgToWeight,
+  weightToKg,
+  type HeightUnit,
+  type WeightUnit,
+} from '@/lib/units';
 import { IUserFitnessProfile } from '@/types';
 import { useToast } from '@/components/ui/Toast';
 import { ProfileSkeleton } from '@/components/ui/Skeleton';
@@ -93,10 +102,11 @@ export default function ProfilePage() {
 
     const bmr = calculateBMR(profile.weight, profile.height, profile.age, profile.gender);
     const tdee = calculateTDEE(bmr, profile.activityLevel || 'moderate');
-
-    let targetCalories = tdee;
-    if (profile.fitnessGoal === 'build_muscle') targetCalories += 300;
-    else if (profile.fitnessGoal === 'lose_weight') targetCalories -= 400;
+    const targetCalories = calculateDailyCalorieGoal(
+      tdee,
+      profile.fitnessGoal || 'build_muscle',
+      profile.gender || 'male'
+    );
 
     const macros = calculateMacroTargets(targetCalories, profile.fitnessGoal || 'build_muscle');
 
@@ -228,30 +238,136 @@ export default function ProfilePage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Height (cm)</label>
-              <input
-                type="number"
-                min="50"
-                max="300"
-                value={profile.height || ''}
-                onChange={(e) =>
-                  setProfile({ ...profile, height: parseFloat(e.target.value) || 0 })
-                }
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">Height</label>
+                <select
+                  aria-label="Height unit"
+                  value={profile.unitPreferences?.heightUnit || 'cm'}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      unitPreferences: {
+                        ...(profile.unitPreferences || DEFAULT_METRIC_PREFERENCES),
+                        system: 'custom',
+                        heightUnit: e.target.value as HeightUnit,
+                      },
+                    })
+                  }
+                  className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5 focus:outline-none"
+                >
+                  <option value="cm">cm</option>
+                  <option value="mm">mm</option>
+                  <option value="m">m</option>
+                  <option value="in">in</option>
+                  <option value="ft">ft</option>
+                  <option value="ft_in">ft &amp; in</option>
+                </select>
+              </div>
+              {(profile.unitPreferences?.heightUnit || 'cm') === 'ft_in' ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="1"
+                    max="9"
+                    placeholder="ft"
+                    value={profile.height ? cmToHeight(profile.height, 'ft_in').feet : ''}
+                    onChange={(e) => {
+                      const feet = parseInt(e.target.value, 10) || 0;
+                      const inches = profile.height ? cmToHeight(profile.height, 'ft_in').inches : 0;
+                      try {
+                        setProfile({ ...profile, height: heightToCm({ feet, inches }, 'ft_in') });
+                      } catch {}
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    max="11"
+                    placeholder="in"
+                    value={profile.height ? cmToHeight(profile.height, 'ft_in').inches : ''}
+                    onChange={(e) => {
+                      const inches = parseInt(e.target.value, 10) || 0;
+                      const feet = profile.height ? cmToHeight(profile.height, 'ft_in').feet : 5;
+                      try {
+                        setProfile({ ...profile, height: heightToCm({ feet, inches }, 'ft_in') });
+                      } catch {}
+                    }}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              ) : (
+                <input
+                  type="number"
+                  step="any"
+                  value={
+                    profile.height
+                      ? cmToHeight(
+                          profile.height,
+                          (profile.unitPreferences?.heightUnit || 'cm') as Exclude<
+                            import('@/lib/units').HeightUnit,
+                            'ft_in'
+                          >
+                        )
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (!Number.isFinite(val) || val <= 0) return;
+                    try {
+                      const cm = heightToCm(
+                        val,
+                        profile.unitPreferences?.heightUnit || 'cm'
+                      );
+                      setProfile({ ...profile, height: cm });
+                    } catch {}
+                  }}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              )}
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Weight (kg)</label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">Weight</label>
+                <select
+                  aria-label="Weight unit"
+                  value={profile.unitPreferences?.weightUnit || 'kg'}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      unitPreferences: {
+                        ...(profile.unitPreferences || DEFAULT_METRIC_PREFERENCES),
+                        system: 'custom',
+                        weightUnit: e.target.value as WeightUnit,
+                      },
+                    })
+                  }
+                  className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5 focus:outline-none"
+                >
+                  <option value="kg">kg</option>
+                  <option value="lb">lb</option>
+                  <option value="g">g</option>
+                  <option value="oz">oz</option>
+                  <option value="st">st</option>
+                </select>
+              </div>
               <input
                 type="number"
                 step="0.1"
-                min="20"
-                max="500"
-                value={profile.weight || ''}
-                onChange={(e) =>
-                  setProfile({ ...profile, weight: parseFloat(e.target.value) || 0 })
+                value={
+                  profile.weight
+                    ? kgToWeight(profile.weight, profile.unitPreferences?.weightUnit || 'kg')
+                    : ''
                 }
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  if (!Number.isFinite(val) || val <= 0) return;
+                  try {
+                    const kg = weightToKg(val, profile.unitPreferences?.weightUnit || 'kg');
+                    setProfile({ ...profile, weight: kg });
+                  } catch {}
+                }}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>

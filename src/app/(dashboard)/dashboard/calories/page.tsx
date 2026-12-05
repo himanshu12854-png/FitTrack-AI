@@ -20,6 +20,16 @@ import {
 } from 'lucide-react';
 import { getTodayDate } from '@/lib/utils';
 import { RECOMMENDED_DAILY_INTAKE } from '@/lib/nutrition';
+import {
+  energyToKcal,
+  foodPortionToGrams,
+  gramsToMacro,
+  kcalToEnergy,
+  macroToGrams,
+  type EnergyUnit,
+  type FoodPortionUnit,
+  type MacroMassUnit,
+} from '@/lib/units';
 import { IFoodEntry, IMicronutrients, MealType, NutrientSource } from '@/types';
 import { getCached, setCached, invalidateCachePrefix } from '@/lib/client-cache';
 import { useToast } from '@/components/ui/Toast';
@@ -27,6 +37,7 @@ import { useMilestone } from '@/components/ui/MilestoneCelebration';
 import { CaloriesSkeleton } from '@/components/ui/Skeleton';
 import CalorieRing from '@/components/ui/CalorieRing';
 import LazySection from '@/components/ui/LazySection';
+import MealEstimatorPanel from '@/components/nutrition/MealEstimatorPanel';
 
 interface DietResponse {
   dietLog: {
@@ -78,6 +89,11 @@ export default function CaloriesPage() {
   const [fats, setFats] = useState<number | ''>('');
   const [servingSize, setServingSize] = useState('1 serving');
   const [servingQuantity, setServingQuantity] = useState<number | ''>(1);
+  const [portionUnit, setPortionUnit] = useState<'serving' | FoodPortionUnit>('serving');
+  const [energyUnit, setEnergyUnit] = useState<EnergyUnit>('kcal');
+  const [proteinUnit, setProteinUnit] = useState<MacroMassUnit>('g');
+  const [carbsUnit, setCarbsUnit] = useState<MacroMassUnit>('g');
+  const [fatsUnit, setFatsUnit] = useState<MacroMassUnit>('g');
   const [micronutrients, setMicronutrients] = useState<IMicronutrients | undefined>(undefined);
   const [nutrientSource, setNutrientSource] = useState<NutrientSource>('Manual');
   const [isEstimate, setIsEstimate] = useState(false);
@@ -580,6 +596,21 @@ export default function CaloriesPage() {
         </button>
       </div>
 
+      {/* Smart Meal Estimator */}
+      <MealEstimatorPanel
+        currentDate={currentDate}
+        onLogged={() => {
+          invalidateCachePrefix('diet-');
+          invalidateCachePrefix('dashboard');
+          toast({
+            title: 'Meal logged',
+            description: 'Calculated food items added to your daily log.',
+            variant: 'success',
+          });
+          fetchDietLog(currentDate);
+        }}
+      />
+
       {/* Energy & Macros Summary */}
       <div className="bg-white rounded-2xl p-5 sm:p-6 border border-slate-200/80 shadow-xs">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 items-center">
@@ -1047,16 +1078,57 @@ export default function CaloriesPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Serving Quantity
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Quantity &amp; Unit
+                      </label>
+                      <select
+                        aria-label="Food portion unit"
+                        value={portionUnit}
+                        onChange={(e) => {
+                          const next = e.target.value as 'serving' | FoodPortionUnit;
+                          setPortionUnit(next);
+                          if (next !== 'serving') {
+                            const qty = Number(servingQuantity) || 1;
+                            try {
+                              const grams = foodPortionToGrams(qty, next);
+                              setServingSize(`${qty} ${next} (${grams}g)`);
+                            } catch {
+                              setServingSize(`${qty} ${next}`);
+                            }
+                          }
+                        }}
+                        className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5 focus:outline-none"
+                      >
+                        <option value="serving">serving</option>
+                        <option value="g">g</option>
+                        <option value="oz">oz</option>
+                        <option value="lb">lb</option>
+                        <option value="ml">ml</option>
+                        <option value="cup">cup</option>
+                        <option value="tbsp">tbsp</option>
+                        <option value="tsp">tsp</option>
+                        <option value="piece">piece</option>
+                      </select>
+                    </div>
                     <input
                       type="number"
                       step="any"
                       min="0.01"
                       required
                       value={servingQuantity}
-                      onChange={(e) => setServingQuantity(e.target.value === '' ? '' : Number(e.target.value))}
+                      onChange={(e) => {
+                        const nextQty = e.target.value === '' ? '' : Number(e.target.value);
+                        setServingQuantity(nextQty);
+                        if (portionUnit !== 'serving' && typeof nextQty === 'number' && nextQty > 0) {
+                          try {
+                            const grams = foodPortionToGrams(nextQty, portionUnit);
+                            setServingSize(`${nextQty} ${portionUnit} (${grams}g)`);
+                          } catch {
+                            setServingSize(`${nextQty} ${portionUnit}`);
+                          }
+                        }
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
@@ -1064,59 +1136,141 @@ export default function CaloriesPage() {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Calories (kcal) *
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Calories *
+                      </label>
+                      <select
+                        aria-label="Energy unit"
+                        value={energyUnit}
+                        onChange={(e) => setEnergyUnit(e.target.value as EnergyUnit)}
+                        className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5"
+                      >
+                        <option value="kcal">kcal</option>
+                        <option value="kj">kJ</option>
+                      </select>
+                    </div>
                     <input
                       type="number"
                       step="any"
                       required
                       min="0"
                       placeholder="250"
-                      value={calories}
-                      onChange={(e) => setCalories(e.target.value === '' ? '' : Number(e.target.value))}
+                      value={calories === '' ? '' : kcalToEnergy(calories, energyUnit)}
+                      onChange={(e) => {
+                        if (e.target.value === '') {
+                          setCalories('');
+                          return;
+                        }
+                        try {
+                          setCalories(energyToKcal(Number(e.target.value), energyUnit));
+                        } catch {}
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Protein (g)
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Protein
+                      </label>
+                      <select
+                        aria-label="Protein unit"
+                        value={proteinUnit}
+                        onChange={(e) => setProteinUnit(e.target.value as MacroMassUnit)}
+                        className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5"
+                      >
+                        <option value="g">g</option>
+                        <option value="oz">oz</option>
+                        <option value="lb">lb</option>
+                        <option value="mg">mg</option>
+                      </select>
+                    </div>
                     <input
                       type="number"
                       step="any"
                       min="0"
                       placeholder="30"
-                      value={protein}
-                      onChange={(e) => setProtein(e.target.value === '' ? '' : Number(e.target.value))}
+                      value={protein === '' ? '' : gramsToMacro(protein, proteinUnit)}
+                      onChange={(e) => {
+                        if (e.target.value === '') {
+                          setProtein('');
+                          return;
+                        }
+                        try {
+                          setProtein(macroToGrams(Number(e.target.value), proteinUnit));
+                        } catch {}
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Carbs (g)
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Carbs
+                      </label>
+                      <select
+                        aria-label="Carbs unit"
+                        value={carbsUnit}
+                        onChange={(e) => setCarbsUnit(e.target.value as MacroMassUnit)}
+                        className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5"
+                      >
+                        <option value="g">g</option>
+                        <option value="oz">oz</option>
+                        <option value="lb">lb</option>
+                        <option value="mg">mg</option>
+                      </select>
+                    </div>
                     <input
                       type="number"
                       step="any"
                       min="0"
                       placeholder="0"
-                      value={carbs}
-                      onChange={(e) => setCarbs(e.target.value === '' ? '' : Number(e.target.value))}
+                      value={carbs === '' ? '' : gramsToMacro(carbs, carbsUnit)}
+                      onChange={(e) => {
+                        if (e.target.value === '') {
+                          setCarbs('');
+                          return;
+                        }
+                        try {
+                          setCarbs(macroToGrams(Number(e.target.value), carbsUnit));
+                        } catch {}
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Fats (g)
-                    </label>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Fats
+                      </label>
+                      <select
+                        aria-label="Fats unit"
+                        value={fatsUnit}
+                        onChange={(e) => setFatsUnit(e.target.value as MacroMassUnit)}
+                        className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1 py-0.5"
+                      >
+                        <option value="g">g</option>
+                        <option value="oz">oz</option>
+                        <option value="lb">lb</option>
+                        <option value="mg">mg</option>
+                      </select>
+                    </div>
                     <input
                       type="number"
                       step="any"
                       min="0"
                       placeholder="5"
-                      value={fats}
-                      onChange={(e) => setFats(e.target.value === '' ? '' : Number(e.target.value))}
+                      value={fats === '' ? '' : gramsToMacro(fats, fatsUnit)}
+                      onChange={(e) => {
+                        if (e.target.value === '') {
+                          setFats('');
+                          return;
+                        }
+                        try {
+                          setFats(macroToGrams(Number(e.target.value), fatsUnit));
+                        } catch {}
+                      }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>

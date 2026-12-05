@@ -1,6 +1,6 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 
-export type UserRole = 'user' | 'admin';
+export type UserRole = 'user' | 'admin' | 'superadmin';
 
 export interface IUser extends Document {
   _id: mongoose.Types.ObjectId;
@@ -8,6 +8,7 @@ export interface IUser extends Document {
   username?: string;
   email: string;
   role: UserRole;
+  firebaseUid?: string;
   password?: string;
   image?: string;
   emailVerified?: Date;
@@ -37,8 +38,14 @@ const UserSchema = new Schema<IUser>(
     },
     role: {
       type: String,
-      enum: ['user', 'admin'],
+      enum: ['user', 'admin', 'superadmin'],
       default: 'user',
+    },
+    firebaseUid: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
     },
     password: {
       type: String,

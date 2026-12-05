@@ -5,7 +5,7 @@ const globalForPg = globalThis as unknown as {
   chatSchemaPromise?: Promise<void>;
   chatSchemaVersion?: number;
 };
-const CHAT_SCHEMA_VERSION = 2;
+const CHAT_SCHEMA_VERSION = 3;
 
 /**
  * Pooled Lakebase Postgres client for Next.js server routes (`DATABASE_URL`).
@@ -122,12 +122,24 @@ export async function ensureChatSchema(): Promise<void> {
             name TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
             created_by TEXT NOT NULL,
+            is_private BOOLEAN NOT NULL DEFAULT true,
+            tags TEXT[] NOT NULL DEFAULT '{}',
+            invite_code TEXT UNIQUE,
+            invite_enabled BOOLEAN NOT NULL DEFAULT true,
             last_message_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
           );
 
+          ALTER TABLE chat_communities ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT true;
+          ALTER TABLE chat_communities ADD COLUMN IF NOT EXISTS tags TEXT[] NOT NULL DEFAULT '{}';
+          ALTER TABLE chat_communities ADD COLUMN IF NOT EXISTS invite_code TEXT UNIQUE;
+          ALTER TABLE chat_communities ADD COLUMN IF NOT EXISTS invite_enabled BOOLEAN NOT NULL DEFAULT true;
+
           CREATE INDEX IF NOT EXISTS idx_chat_communities_last_message
             ON chat_communities (last_message_at DESC);
+
+          CREATE INDEX IF NOT EXISTS idx_chat_communities_name_lower
+            ON chat_communities (LOWER(name));
 
           CREATE TABLE IF NOT EXISTS chat_community_members (
             community_id TEXT NOT NULL REFERENCES chat_communities(id) ON DELETE CASCADE,
@@ -139,6 +151,37 @@ export async function ensureChatSchema(): Promise<void> {
 
           CREATE INDEX IF NOT EXISTS idx_chat_community_members_user
             ON chat_community_members (user_id);
+
+          CREATE TABLE IF NOT EXISTS chat_community_join_requests (
+            id TEXT PRIMARY KEY,
+            community_id TEXT NOT NULL REFERENCES chat_communities(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            reviewed_by TEXT,
+            reviewed_at TIMESTAMPTZ,
+            cooldown_until TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_join_requests_community_status
+            ON chat_community_join_requests (community_id, status);
+
+          CREATE INDEX IF NOT EXISTS idx_join_requests_user_community
+            ON chat_community_join_requests (user_id, community_id);
+
+          CREATE TABLE IF NOT EXISTS chat_community_notifications (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            community_id TEXT NOT NULL REFERENCES chat_communities(id) ON DELETE CASCADE,
+            type TEXT NOT NULL,
+            message TEXT NOT NULL,
+            is_read BOOLEAN NOT NULL DEFAULT false,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_community_notifications_user
+            ON chat_community_notifications (user_id, created_at DESC);
 
           CREATE TABLE IF NOT EXISTS chat_community_messages (
             id TEXT PRIMARY KEY,

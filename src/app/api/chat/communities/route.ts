@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 const createCommunitySchema = z.object({
   name: z.string().trim().min(2, 'Community name must be at least 2 characters').max(60),
   description: z.string().trim().max(240).optional().default(''),
+  tags: z.array(z.string().trim().max(32)).max(8).optional().default([]),
 });
 
 /**
@@ -54,6 +55,7 @@ export async function POST(req: Request) {
       name: parsed.data.name,
       description: parsed.data.description,
       createdBy: userId,
+      tags: parsed.data.tags,
     });
 
     return NextResponse.json({ success: true, data: community }, { status: 201 });

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, X, PlusCircle, Activity, Sparkles, LogOut } from 'lucide-react';
 import { signOut, useSession } from 'next-auth/react';
+import { signOutFirebase } from '@/lib/firebase-client';
 import { formatDate } from '@/lib/utils';
 
 export default function DashboardHeader() {
@@ -117,7 +118,10 @@ export default function DashboardHeader() {
           <div className="pt-3 mt-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => signOut({ callbackUrl: '/login' })}
+              onClick={async () => {
+                await signOutFirebase();
+                await signOut({ callbackUrl: '/login' });
+              }}
               className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-rose-700 hover:bg-rose-50 transition"
             >
               <LogOut className="w-4 h-4" />

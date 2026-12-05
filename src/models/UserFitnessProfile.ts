@@ -1,4 +1,5 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
+import type { UnitPreferences } from '@/lib/units';
 
 export type Gender = 'male' | 'female' | 'other';
 export type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'active' | 'very_active';
@@ -23,6 +24,7 @@ export interface IUserFitnessProfile extends Document {
   carbsTarget: number;
   fatsTarget: number;
   timezone: string;
+  unitPreferences?: UnitPreferences;
   isOnboarded: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -76,6 +78,28 @@ const UserFitnessProfileSchema = new Schema<IUserFitnessProfile>(
     timezone: {
       type: String,
       default: 'UTC',
+    },
+    unitPreferences: {
+      system: {
+        type: String,
+        enum: ['metric', 'imperial', 'custom'],
+        default: 'metric',
+      },
+      heightUnit: {
+        type: String,
+        enum: ['cm', 'mm', 'm', 'in', 'ft', 'ft_in'],
+        default: 'cm',
+      },
+      weightUnit: {
+        type: String,
+        enum: ['kg', 'lb', 'g', 'oz', 'st'],
+        default: 'kg',
+      },
+      foodUnit: {
+        type: String,
+        enum: ['g', 'oz', 'lb', 'ml', 'cup', 'tbsp', 'tsp', 'piece'],
+        default: 'g',
+      },
     },
     isOnboarded: {
       type: Boolean,

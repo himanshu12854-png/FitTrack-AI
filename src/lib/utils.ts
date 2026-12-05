@@ -48,11 +48,10 @@ export function calculateBMR(
   age: number,
   gender: 'male' | 'female' | 'other'
 ): number {
-  if (gender === 'female') {
-    return 10 * weightKg + 6.25 * heightCm - 5 * age - 161;
-  }
-  // male or other default
-  return 10 * weightKg + 6.25 * heightCm - 5 * age + 5;
+  const base = 10 * weightKg + 6.25 * heightCm - 5 * age;
+  if (gender === 'female') return base - 161;
+  if (gender === 'other') return base - 78;
+  return base + 5;
 }
 
 export function calculateTDEE(
@@ -68,6 +67,32 @@ export function calculateTDEE(
   }[activityLevel] || 1.375;
 
   return Math.round(bmr * multiplier);
+}
+
+/**
+ * Computes a safe daily calorie goal from TDEE using standard clinical floors
+ * (1200 kcal female, 1500 kcal male, 1350 kcal other) and capped surpluses/deficits.
+ */
+export function calculateDailyCalorieGoal(
+  tdee: number,
+  goal: 'lose_weight' | 'maintain' | 'build_muscle' | 'improve_endurance' | 'general_fitness',
+  gender: 'male' | 'female' | 'other' = 'male'
+): number {
+  const safeFloor = gender === 'female' ? 1200 : gender === 'other' ? 1350 : 1500;
+
+  let target = tdee;
+  if (goal === 'lose_weight') {
+    // Cap deficit at the smaller of 500 kcal or 20% of TDEE
+    const deficit = Math.min(500, Math.round(tdee * 0.2));
+    target = tdee - deficit;
+  } else if (goal === 'build_muscle') {
+    // Lean surplus of ~300 kcal, capped at 500 kcal
+    target = tdee + 300;
+  } else if (goal === 'improve_endurance') {
+    target = tdee + 150;
+  }
+
+  return Math.max(safeFloor, Math.round(target));
 }
 
 export function calculateMacroTargets(

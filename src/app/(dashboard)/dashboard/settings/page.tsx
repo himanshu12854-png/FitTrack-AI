@@ -28,6 +28,14 @@ export default function SettingsPage() {
         }
       })
       .catch(() => {});
+    fetch('/api/user/profile', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && json.data?.profile?.timezone) {
+          setTimezone(json.data.profile.timezone);
+        }
+      })
+      .catch(() => {});
   }, [session?.user]);
   const [timezone, setTimezone] = useState('UTC');
   const [currentPassword, setCurrentPassword] = useState('');
