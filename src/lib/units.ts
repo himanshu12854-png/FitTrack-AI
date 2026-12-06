@@ -112,6 +112,81 @@ export function heightToCm(
 }
 
 /**
+ * Lenient height conversion for controlled form inputs.
+ *
+ * Unlike {@link heightToCm}, this does NOT enforce the 50-280 cm range so
+ * in-progress keystrokes (e.g. "1" while the user is typing "180") are not
+ * rejected. Returns null only when the value cannot be converted at all.
+ * Final range validation should happen at submit time.
+ */
+export function heightToCmLoose(
+  value: number | FeetInchesValue,
+  unit: HeightUnit
+): number | null {
+  if (unit === 'ft_in') {
+    if (typeof value !== 'object' || value === null) return null;
+    const { feet, inches } = value;
+    if (
+      !Number.isFinite(feet) ||
+      !Number.isFinite(inches) ||
+      feet < 0 ||
+      inches < 0 ||
+      inches >= 12
+    ) {
+      return null;
+    }
+    return roundTo(feet * CM_PER_FOOT + inches * CM_PER_INCH, 2);
+  }
+
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+
+  switch (unit) {
+    case 'cm':
+      return roundTo(value, 2);
+    case 'mm':
+      return roundTo(value / 10, 2);
+    case 'm':
+      return roundTo(value * 100, 2);
+    case 'in':
+      return roundTo(value * CM_PER_INCH, 2);
+    case 'ft':
+      return roundTo(value * CM_PER_FOOT, 2);
+    default:
+      return null;
+  }
+}
+
+/**
+ * Lenient weight conversion for controlled form inputs.
+ *
+ * Unlike {@link weightToKg}, this does NOT enforce the 20-450 kg range so
+ * in-progress keystrokes (e.g. "1" while typing "150 lb") are not rejected.
+ * Final range validation should happen at submit time.
+ */
+export function weightToKgLoose(value: number, unit: WeightUnit): number | null {
+  if (!Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+
+  switch (unit) {
+    case 'kg':
+      return roundTo(value, 3);
+    case 'lb':
+      return roundTo(value * KG_PER_LB, 3);
+    case 'g':
+      return roundTo(value / 1000, 3);
+    case 'oz':
+      return roundTo(value * KG_PER_OZ, 3);
+    case 'st':
+      return roundTo(value * KG_PER_STONE, 3);
+    default:
+      return null;
+  }
+}
+
+/**
  * Converts canonical centimeters (cm) to any target height unit for display.
  */
 export function cmToHeight(cm: number, unit: 'ft_in'): FeetInchesValue;

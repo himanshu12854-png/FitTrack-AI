@@ -24,10 +24,12 @@ import { invalidateCachePrefix } from '@/lib/client-cache';
 import { useToast } from '@/components/ui/Toast';
 import type { ActivityLevel, FitnessGoal, Gender } from '@/models/UserFitnessProfile';
 import {
+  HEIGHT_LIMITS_CM,
+  WEIGHT_LIMITS_KG,
   cmToHeight,
-  heightToCm,
+  heightToCmLoose,
   kgToWeight,
-  weightToKg,
+  weightToKgLoose,
   type HeightUnit,
   type WeightUnit,
 } from '@/lib/units';
@@ -145,6 +147,19 @@ export default function OnboardingPage() {
   const [heightUnit, setHeightUnit] = useState<HeightUnit>('cm');
   const [weightUnit, setWeightUnit] = useState<WeightUnit>('kg');
 
+  // Raw keystroke drafts so partially typed values (e.g. "1" of "180") are
+  // shown in the input instead of snapping back to the canonical value.
+  const [heightDraft, setHeightDraft] = useState<string | null>(null);
+  const [heightFtDraft, setHeightFtDraft] = useState<string | null>(null);
+  const [heightInDraft, setHeightInDraft] = useState<string | null>(null);
+  const [weightDraft, setWeightDraft] = useState<string | null>(null);
+
+  const clearHeightDrafts = () => {
+    setHeightDraft(null);
+    setHeightFtDraft(null);
+    setHeightInDraft(null);
+  };
+
   const [formData, setFormData] = useState<OnboardingFormData>({
     gender: 'male',
     age: 26,
@@ -223,18 +238,22 @@ export default function OnboardingPage() {
     }
     if (
       !Number.isFinite(formData.height) ||
-      formData.height < 50 ||
-      formData.height > 300
+      formData.height < HEIGHT_LIMITS_CM.min ||
+      formData.height > HEIGHT_LIMITS_CM.max
     ) {
-      setStepError('Please enter a valid height between 50 and 300 cm.');
+      setStepError(
+        `Please enter a valid height between ${HEIGHT_LIMITS_CM.min} and ${HEIGHT_LIMITS_CM.max} cm.`
+      );
       return false;
     }
     if (
       !Number.isFinite(formData.weight) ||
-      formData.weight < 20 ||
-      formData.weight > 500
+      formData.weight < WEIGHT_LIMITS_KG.min ||
+      formData.weight > WEIGHT_LIMITS_KG.max
     ) {
-      setStepError('Please enter a valid weight between 20 and 500 kg.');
+      setStepError(
+        `Please enter a valid weight between ${WEIGHT_LIMITS_KG.min} and ${WEIGHT_LIMITS_KG.max} kg.`
+      );
       return false;
     }
     setStepError(null);
@@ -468,7 +487,10 @@ export default function OnboardingPage() {
                     <select
                       aria-label="Height unit"
                       value={heightUnit}
-                      onChange={(e) => setHeightUnit(e.target.value as HeightUnit)}
+                      onChange={(e) => {
+                        setHeightUnit(e.target.value as HeightUnit);
+                        clearHeightDrafts();
+                      }}
                       className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 focus:outline-none"
                     >
                       <option value="cm">cm</option>
@@ -487,15 +509,27 @@ export default function OnboardingPage() {
                         min={1}
                         max={9}
                         placeholder="ft"
-                        value={formData.height ? cmToHeight(formData.height, 'ft_in').feet : ''}
+                        value={
+                          heightFtDraft ??
+                          (formData.height > 0
+                            ? String(cmToHeight(formData.height, 'ft_in').feet)
+                            : '')
+                        }
                         onChange={(e) => {
-                          const feet = parseInt(e.target.value, 10) || 0;
-                          const inches = formData.height ? cmToHeight(formData.height, 'ft_in').inches : 0;
-                          try {
-                            const cm = heightToCm({ feet, inches }, 'ft_in');
+                          const raw = e.target.value;
+                          setHeightFtDraft(raw);
+                          const feet = parseInt(raw, 10) || 0;
+                          const inches = heightInDraft
+                            ? parseInt(heightInDraft, 10) || 0
+                            : formData.height > 0
+                            ? cmToHeight(formData.height, 'ft_in').inches
+                            : 0;
+                          const cm = heightToCmLoose({ feet, inches }, 'ft_in');
+                          if (cm !== null && cm > 0) {
                             setFormData((prev) => ({ ...prev, height: cm }));
-                          } catch {}
+                          }
                         }}
+                        onBlur={() => setHeightFtDraft(null)}
                         className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
                       />
                       <input
@@ -503,15 +537,27 @@ export default function OnboardingPage() {
                         min={0}
                         max={11}
                         placeholder="in"
-                        value={formData.height ? cmToHeight(formData.height, 'ft_in').inches : ''}
+                        value={
+                          heightInDraft ??
+                          (formData.height > 0
+                            ? String(cmToHeight(formData.height, 'ft_in').inches)
+                            : '')
+                        }
                         onChange={(e) => {
-                          const inches = parseInt(e.target.value, 10) || 0;
-                          const feet = formData.height ? cmToHeight(formData.height, 'ft_in').feet : 5;
-                          try {
-                            const cm = heightToCm({ feet, inches }, 'ft_in');
+                          const raw = e.target.value;
+                          setHeightInDraft(raw);
+                          const inches = parseInt(raw, 10) || 0;
+                          const feet = heightFtDraft
+                            ? parseInt(heightFtDraft, 10) || 0
+                            : formData.height > 0
+                            ? cmToHeight(formData.height, 'ft_in').feet
+                            : 5;
+                          const cm = heightToCmLoose({ feet, inches }, 'ft_in');
+                          if (cm !== null && cm > 0) {
                             setFormData((prev) => ({ ...prev, height: cm }));
-                          } catch {}
+                          }
                         }}
+                        onBlur={() => setHeightInDraft(null)}
                         className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
                       />
                     </div>
@@ -521,21 +567,26 @@ export default function OnboardingPage() {
                       type="number"
                       step="any"
                       value={
-                        formData.height
-                          ? cmToHeight(
-                              formData.height,
-                              heightUnit as Exclude<HeightUnit, 'ft_in'>
+                        heightDraft ??
+                        (formData.height > 0
+                          ? String(
+                              cmToHeight(
+                                formData.height,
+                                heightUnit as Exclude<HeightUnit, 'ft_in'>
+                              )
                             )
-                          : ''
+                          : '')
                       }
                       onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        if (!Number.isFinite(val) || val <= 0) return;
-                        try {
-                          const cm = heightToCm(val, heightUnit);
+                        const raw = e.target.value;
+                        setHeightDraft(raw);
+                        const val = parseFloat(raw);
+                        const cm = heightToCmLoose(val, heightUnit);
+                        if (cm !== null && cm > 0) {
                           setFormData((prev) => ({ ...prev, height: cm }));
-                        } catch {}
+                        }
                       }}
+                      onBlur={() => setHeightDraft(null)}
                       className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
                     />
                   )}
@@ -552,7 +603,10 @@ export default function OnboardingPage() {
                     <select
                       aria-label="Weight unit"
                       value={weightUnit}
-                      onChange={(e) => setWeightUnit(e.target.value as WeightUnit)}
+                      onChange={(e) => {
+                        setWeightUnit(e.target.value as WeightUnit);
+                        setWeightDraft(null);
+                      }}
                       className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 focus:outline-none"
                     >
                       <option value="kg">kg</option>
@@ -566,15 +620,22 @@ export default function OnboardingPage() {
                     id="onboard-weight"
                     type="number"
                     step="0.1"
-                    value={formData.weight ? kgToWeight(formData.weight, weightUnit) : ''}
+                    value={
+                      weightDraft ??
+                      (formData.weight > 0
+                        ? String(kgToWeight(formData.weight, weightUnit))
+                        : '')
+                    }
                     onChange={(e) => {
-                      const val = parseFloat(e.target.value);
-                      if (!Number.isFinite(val) || val <= 0) return;
-                      try {
-                        const kg = weightToKg(val, weightUnit);
+                      const raw = e.target.value;
+                      setWeightDraft(raw);
+                      const val = parseFloat(raw);
+                      const kg = weightToKgLoose(val, weightUnit);
+                      if (kg !== null && kg > 0) {
                         setFormData((prev) => ({ ...prev, weight: kg }));
-                      } catch {}
+                      }
                     }}
+                    onBlur={() => setWeightDraft(null)}
                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
                   />
                 </div>

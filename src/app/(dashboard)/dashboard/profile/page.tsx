@@ -13,10 +13,12 @@ import {
 import { calculateBMR, calculateTDEE, calculateDailyCalorieGoal, calculateMacroTargets } from '@/lib/utils';
 import {
   DEFAULT_METRIC_PREFERENCES,
+  HEIGHT_LIMITS_CM,
+  WEIGHT_LIMITS_KG,
   cmToHeight,
-  heightToCm,
+  heightToCmLoose,
   kgToWeight,
-  weightToKg,
+  weightToKgLoose,
   type HeightUnit,
   type WeightUnit,
 } from '@/lib/units';
@@ -50,6 +52,16 @@ export default function ProfilePage() {
     return !cached;
   });
   const [saving, setSaving] = useState(false);
+
+  // Raw keystroke drafts so partially typed height/weight values are shown
+  // in the inputs instead of snapping back to the canonical cm/kg values.
+  const [heightDraft, setHeightDraft] = useState<string | null>(null);
+  const [heightFtDraft, setHeightFtDraft] = useState<string | null>(null);
+  const [heightInDraft, setHeightInDraft] = useState<string | null>(null);
+  const [weightDraft, setWeightDraft] = useState<string | null>(null);
+
+  const heightUnit = (profile.unitPreferences?.heightUnit || 'cm') as HeightUnit;
+  const weightUnit = (profile.unitPreferences?.weightUnit || 'kg') as WeightUnit;
 
   useEffect(() => {
     const cached = getCached<Partial<IUserFitnessProfile>>('user-profile', 60000);
@@ -127,21 +139,80 @@ export default function ProfilePage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Client-side validation mirroring the server's zod schema so users get
+    // immediate feedback instead of a silent 400 rejection.
+    if (
+      !Number.isFinite(profile.age) ||
+      (profile.age ?? 0) < 13 ||
+      (profile.age ?? 0) > 120
+    ) {
+      toast({
+        title: 'Invalid age',
+        description: 'Age must be between 13 and 120 years.',
+        variant: 'error',
+      });
+      return;
+    }
+    if (
+      !Number.isFinite(profile.height) ||
+      (profile.height ?? 0) < HEIGHT_LIMITS_CM.min ||
+      (profile.height ?? 0) > HEIGHT_LIMITS_CM.max
+    ) {
+      toast({
+        title: 'Invalid height',
+        description: `Height must be between ${HEIGHT_LIMITS_CM.min} and ${HEIGHT_LIMITS_CM.max} cm.`,
+        variant: 'error',
+      });
+      return;
+    }
+    if (
+      !Number.isFinite(profile.weight) ||
+      (profile.weight ?? 0) < WEIGHT_LIMITS_KG.min ||
+      (profile.weight ?? 0) > WEIGHT_LIMITS_KG.max
+    ) {
+      toast({
+        title: 'Invalid weight',
+        description: `Weight must be between ${WEIGHT_LIMITS_KG.min} and ${WEIGHT_LIMITS_KG.max} kg.`,
+        variant: 'error',
+      });
+      return;
+    }
+
     try {
       setSaving(true);
       const res = await fetch('/api/user/profile', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...profile,
+          age: profile.age,
+          gender: profile.gender,
+          height: profile.height,
+          weight: profile.weight,
+          activityLevel: profile.activityLevel,
+          fitnessGoal: profile.fitnessGoal,
+          dailyCalorieTarget: profile.dailyCalorieTarget,
+          proteinTarget: profile.proteinTarget,
+          carbsTarget: profile.carbsTarget,
+          fatsTarget: profile.fatsTarget,
+          timezone: profile.timezone,
+          unitPreferences: profile.unitPreferences,
           isOnboarded: true,
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to save profile');
+      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save profile');
+
+      // Reflect the saved document immediately and refresh the cached copy
+      // so the new height/weight is what the page (and any other reader of
+      // the 'user-profile' cache) shows, instead of the pre-save snapshot.
+      if (json.data) {
+        setProfile(json.data);
+        setCached('user-profile', json.data);
+      }
 
       invalidateCachePrefix('dashboard');
-      invalidateCachePrefix('diet-');
+      invalidateCachePrefix('diet');
       toast({
         title: 'Profile updated',
         description: 'Your biometrics and daily nutrition targets have been saved.',
@@ -242,8 +313,11 @@ export default function ProfilePage() {
                 <label className="block text-xs font-semibold text-slate-700">Height</label>
                 <select
                   aria-label="Height unit"
-                  value={profile.unitPreferences?.heightUnit || 'cm'}
-                  onChange={(e) =>
+                  value={heightUnit}
+                  onChange={(e) => {
+                    setHeightDraft(null);
+                    setHeightFtDraft(null);
+                    setHeightInDraft(null);
                     setProfile({
                       ...profile,
                       unitPreferences: {
@@ -251,8 +325,8 @@ export default function ProfilePage() {
                         system: 'custom',
                         heightUnit: e.target.value as HeightUnit,
                       },
-                    })
-                  }
+                    });
+                  }}
                   className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5 focus:outline-none"
                 >
                   <option value="cm">cm</option>
@@ -263,21 +337,34 @@ export default function ProfilePage() {
                   <option value="ft_in">ft &amp; in</option>
                 </select>
               </div>
-              {(profile.unitPreferences?.heightUnit || 'cm') === 'ft_in' ? (
+              {heightUnit === 'ft_in' ? (
                 <div className="grid grid-cols-2 gap-2">
                   <input
                     type="number"
                     min="1"
                     max="9"
                     placeholder="ft"
-                    value={profile.height ? cmToHeight(profile.height, 'ft_in').feet : ''}
+                    value={
+                      heightFtDraft ??
+                      (profile.height && profile.height > 0
+                        ? String(cmToHeight(profile.height, 'ft_in').feet)
+                        : '')
+                    }
                     onChange={(e) => {
-                      const feet = parseInt(e.target.value, 10) || 0;
-                      const inches = profile.height ? cmToHeight(profile.height, 'ft_in').inches : 0;
-                      try {
-                        setProfile({ ...profile, height: heightToCm({ feet, inches }, 'ft_in') });
-                      } catch {}
+                      const raw = e.target.value;
+                      setHeightFtDraft(raw);
+                      const feet = parseInt(raw, 10) || 0;
+                      const inches = heightInDraft
+                        ? parseInt(heightInDraft, 10) || 0
+                        : profile.height && profile.height > 0
+                        ? cmToHeight(profile.height, 'ft_in').inches
+                        : 0;
+                      const cm = heightToCmLoose({ feet, inches }, 'ft_in');
+                      if (cm !== null && cm > 0) {
+                        setProfile({ ...profile, height: cm });
+                      }
                     }}
+                    onBlur={() => setHeightFtDraft(null)}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                   <input
@@ -285,14 +372,27 @@ export default function ProfilePage() {
                     min="0"
                     max="11"
                     placeholder="in"
-                    value={profile.height ? cmToHeight(profile.height, 'ft_in').inches : ''}
+                    value={
+                      heightInDraft ??
+                      (profile.height && profile.height > 0
+                        ? String(cmToHeight(profile.height, 'ft_in').inches)
+                        : '')
+                    }
                     onChange={(e) => {
-                      const inches = parseInt(e.target.value, 10) || 0;
-                      const feet = profile.height ? cmToHeight(profile.height, 'ft_in').feet : 5;
-                      try {
-                        setProfile({ ...profile, height: heightToCm({ feet, inches }, 'ft_in') });
-                      } catch {}
+                      const raw = e.target.value;
+                      setHeightInDraft(raw);
+                      const inches = parseInt(raw, 10) || 0;
+                      const feet = heightFtDraft
+                        ? parseInt(heightFtDraft, 10) || 0
+                        : profile.height && profile.height > 0
+                        ? cmToHeight(profile.height, 'ft_in').feet
+                        : 5;
+                      const cm = heightToCmLoose({ feet, inches }, 'ft_in');
+                      if (cm !== null && cm > 0) {
+                        setProfile({ ...profile, height: cm });
+                      }
                     }}
+                    onBlur={() => setHeightInDraft(null)}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
@@ -301,27 +401,21 @@ export default function ProfilePage() {
                   type="number"
                   step="any"
                   value={
-                    profile.height
-                      ? cmToHeight(
-                          profile.height,
-                          (profile.unitPreferences?.heightUnit || 'cm') as Exclude<
-                            import('@/lib/units').HeightUnit,
-                            'ft_in'
-                          >
-                        )
-                      : ''
+                    heightDraft ??
+                    (profile.height && profile.height > 0
+                      ? String(cmToHeight(profile.height, heightUnit as Exclude<HeightUnit, 'ft_in'>))
+                      : '')
                   }
                   onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    if (!Number.isFinite(val) || val <= 0) return;
-                    try {
-                      const cm = heightToCm(
-                        val,
-                        profile.unitPreferences?.heightUnit || 'cm'
-                      );
+                    const raw = e.target.value;
+                    setHeightDraft(raw);
+                    const val = parseFloat(raw);
+                    const cm = heightToCmLoose(val, heightUnit);
+                    if (cm !== null && cm > 0) {
                       setProfile({ ...profile, height: cm });
-                    } catch {}
+                    }
                   }}
+                  onBlur={() => setHeightDraft(null)}
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               )}
@@ -332,8 +426,9 @@ export default function ProfilePage() {
                 <label className="block text-xs font-semibold text-slate-700">Weight</label>
                 <select
                   aria-label="Weight unit"
-                  value={profile.unitPreferences?.weightUnit || 'kg'}
-                  onChange={(e) =>
+                  value={weightUnit}
+                  onChange={(e) => {
+                    setWeightDraft(null);
                     setProfile({
                       ...profile,
                       unitPreferences: {
@@ -341,8 +436,8 @@ export default function ProfilePage() {
                         system: 'custom',
                         weightUnit: e.target.value as WeightUnit,
                       },
-                    })
-                  }
+                    });
+                  }}
                   className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5 focus:outline-none"
                 >
                   <option value="kg">kg</option>
@@ -356,18 +451,21 @@ export default function ProfilePage() {
                 type="number"
                 step="0.1"
                 value={
-                  profile.weight
-                    ? kgToWeight(profile.weight, profile.unitPreferences?.weightUnit || 'kg')
-                    : ''
+                  weightDraft ??
+                  (profile.weight && profile.weight > 0
+                    ? String(kgToWeight(profile.weight, weightUnit))
+                    : '')
                 }
                 onChange={(e) => {
-                  const val = parseFloat(e.target.value);
-                  if (!Number.isFinite(val) || val <= 0) return;
-                  try {
-                    const kg = weightToKg(val, profile.unitPreferences?.weightUnit || 'kg');
+                  const raw = e.target.value;
+                  setWeightDraft(raw);
+                  const val = parseFloat(raw);
+                  const kg = weightToKgLoose(val, weightUnit);
+                  if (kg !== null && kg > 0) {
                     setProfile({ ...profile, weight: kg });
-                  } catch {}
+                  }
                 }}
+                onBlur={() => setWeightDraft(null)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
