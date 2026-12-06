@@ -2,13 +2,13 @@ import { NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db';
 import User from '@/models/User';
 import UserFitnessProfile from '@/models/UserFitnessProfile';
-import { hashPassword } from '@/lib/password';
-import { registerSchema } from '@/lib/validations';
+import { hashPassword, normalizeSecurityAnswer } from '@/lib/password';
+import { registerSchemaWithSecurity } from '@/lib/validations';
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const validatedData = registerSchema.safeParse(body);
+    const validatedData = registerSchemaWithSecurity.safeParse(body);
 
     if (!validatedData.success) {
       return NextResponse.json(
@@ -17,7 +17,8 @@ export async function POST(req: Request) {
       );
     }
 
-    const { name, username, email, password } = validatedData.data;
+    const { name, username, email, password, securityQuestion, securityAnswer } =
+      validatedData.data;
 
     await connectDB();
 
@@ -50,6 +51,15 @@ export async function POST(req: Request) {
       username: normalizedUsername,
       email: normalizedEmail,
       password: hashedPassword,
+      // Optional recovery question chosen at sign-up
+      ...(securityQuestion && securityAnswer
+        ? {
+            securityQuestion,
+            securityAnswer: await hashPassword(
+              normalizeSecurityAnswer(securityAnswer)
+            ),
+          }
+        : {}),
     });
 
     // Initialize default fitness profile

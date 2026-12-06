@@ -24,9 +24,17 @@ const authConfig = {
         token.id = user.id;
         token.username = (user as { username?: string | null }).username || null;
         token.role = (user as { role?: string }).role || 'user';
+        // Google/Firebase accounts are created without a local password.
+        // Credentials sign-ins always have one, so default to true.
+        token.hasPassword = (user as { hasPassword?: boolean }).hasPassword ?? true;
       }
-      if (trigger === 'update' && session?.username) {
-        token.username = session.username;
+      if (trigger === 'update' && session) {
+        if (session.username) {
+          token.username = session.username;
+        }
+        if (typeof (session as { hasPassword?: boolean }).hasPassword === 'boolean') {
+          token.hasPassword = (session as { hasPassword?: boolean }).hasPassword;
+        }
       }
       return token;
     },
@@ -36,6 +44,8 @@ const authConfig = {
         (session.user as { username?: string | null }).username =
           (token.username as string | null) ?? null;
         (session.user as { role?: string }).role = (token.role as string) || 'user';
+        (session.user as { hasPassword?: boolean }).hasPassword =
+          (token.hasPassword as boolean | undefined) ?? true;
       }
       return session;
     },

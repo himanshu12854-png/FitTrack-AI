@@ -14,6 +14,7 @@ export async function authenticateWithFirebaseToken(idToken: string): Promise<{
   email: string;
   role: 'user' | 'admin' | 'superadmin';
   image?: string;
+  hasPassword: boolean;
 }> {
   const verified = await verifyFirebaseIdToken(idToken);
   await connectDB();
@@ -61,5 +62,6 @@ export async function authenticateWithFirebaseToken(idToken: string): Promise<{
     email: user.email,
     role: user.role || 'user',
     image: user.image,
+    hasPassword: Boolean(user.password),
   };
 }

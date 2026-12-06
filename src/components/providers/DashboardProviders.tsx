@@ -3,6 +3,7 @@
 import { ToastProvider } from '@/components/ui/Toast';
 import { MilestoneProvider } from '@/components/ui/MilestoneCelebration';
 import UsernamePromptModal from '@/components/ui/UsernamePromptModal';
+import CreatePasswordModal from '@/components/ui/CreatePasswordModal';
 
 export default function DashboardProviders({
   children,
@@ -14,6 +15,7 @@ export default function DashboardProviders({
       <MilestoneProvider>
         {children}
         <UsernamePromptModal />
+        <CreatePasswordModal />
       </MilestoneProvider>
     </ToastProvider>
   );

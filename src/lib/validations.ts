@@ -8,16 +8,57 @@ export const usernameSchema = z
   .max(24, 'Username cannot exceed 24 characters')
   .regex(/^[a-z0-9_]+$/, 'Username can only contain letters, numbers, and underscores');
 
+export const passwordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .regex(/[A-Z]/, 'Must contain at least one uppercase letter')
+  .regex(/[a-z]/, 'Must contain at least one lowercase letter')
+  .regex(/[0-9]/, 'Must contain at least one number');
+
 export const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(50),
   username: usernameSchema,
   email: z.string().email('Please enter a valid email address'),
-  password: z
+  password: passwordSchema,
+});
+
+export const setPasswordSchema = z.object({
+  password: passwordSchema,
+});
+
+/** Set/update a security question from the (authenticated) settings page. */
+export const securityQuestionSchema = z.object({
+  question: z
     .string()
-    .min(8, 'Password must be at least 8 characters')
-    .regex(/[A-Z]/, 'Must contain at least one uppercase letter')
-    .regex(/[a-z]/, 'Must contain at least one lowercase letter')
-    .regex(/[0-9]/, 'Must contain at least one number'),
+    .trim()
+    .min(10, 'Security question must be at least 10 characters')
+    .max(200, 'Security question cannot exceed 200 characters'),
+  answer: z
+    .string()
+    .trim()
+    .min(2, 'Answer must be at least 2 characters')
+    .max(200, 'Answer cannot exceed 200 characters'),
+  // Required only when replacing an existing security question on an
+  // account that has a password.
+  currentPassword: z.string().optional(),
+});
+
+/** Optional security question fields accepted at sign-up. */
+export const registerSchemaWithSecurity = registerSchema.extend({
+  securityQuestion: z.string().trim().min(10).max(200).optional(),
+  securityAnswer: z.string().trim().min(2).max(200).optional(),
+});
+
+/** Lookup: does an email/username have a security question? */
+export const securityQuestionLookupSchema = z.object({
+  identifier: z.string().trim().min(3, 'Please enter your email or username').max(320),
+});
+
+/** Verify the answer and set a new password. */
+export const resetPasswordSchema = z.object({
+  identifier: z.string().trim().min(3, 'Please enter your email or username').max(320),
+  answer: z.string().trim().min(1, 'Please enter your answer').max(200),
+  password: passwordSchema,
 });
 
 export const loginSchema = z.object({

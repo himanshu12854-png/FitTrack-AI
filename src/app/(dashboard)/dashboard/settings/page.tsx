@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Settings, Lock, Globe, Save, CheckCircle2, RefreshCw, Trash2, AlertTriangle } from 'lucide-react';
+import { Settings, Lock, Globe, Save, CheckCircle2, RefreshCw, Trash2, AlertTriangle, ShieldQuestion } from 'lucide-react';
 import { signOut, useSession } from 'next-auth/react';
 
 export default function SettingsPage() {
-  const { data: session } = useSession();
+  const { data: session, update: updateSession } = useSession();
   const [name, setName] = useState(session?.user?.name || '');
   const [username, setUsername] = useState(
     (session?.user as { username?: string | null } | undefined)?.username || ''
@@ -48,6 +48,41 @@ export default function SettingsPage() {
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [hasPassword, setHasPassword] = useState<boolean>(
+    (session?.user as { hasPassword?: boolean } | undefined)?.hasPassword ?? true
+  );
+
+  // Security question (recovery) state
+  const [securityQuestion, setSecurityQuestion] = useState<string | null>(null);
+  const [newQuestion, setNewQuestion] = useState('');
+  const [newAnswer, setNewAnswer] = useState('');
+  const [securityCurrentPassword, setSecurityCurrentPassword] = useState('');
+  const [savingSecurity, setSavingSecurity] = useState(false);
+  const [securityMessage, setSecurityMessage] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    // Confirm against the database (also covers tokens issued before the
+    // hasPassword flag existed).
+    fetch('/api/user/password', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && typeof json.data?.hasPassword === 'boolean') {
+          setHasPassword(json.data.hasPassword);
+        }
+      })
+      .catch(() => {});
+    fetch('/api/user/security-question', { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((json) => {
+        if (json.success && typeof json.data?.question === 'string') {
+          setSecurityQuestion(json.data.question);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -113,10 +148,71 @@ export default function SettingsPage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      if (newPassword && !hasPassword) {
+        setHasPassword(true);
+        void updateSession({ hasPassword: true }).catch(() => {});
+      }
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Error updating settings' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSecurityQuestionSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecurityMessage(null);
+
+    if (newQuestion.trim().length < 10) {
+      setSecurityMessage({
+        type: 'error',
+        text: 'The question must be at least 10 characters.',
+      });
+      return;
+    }
+    if (newAnswer.trim().length < 2) {
+      setSecurityMessage({
+        type: 'error',
+        text: 'The answer must be at least 2 characters.',
+      });
+      return;
+    }
+    if (securityQuestion && hasPassword && !securityCurrentPassword) {
+      setSecurityMessage({
+        type: 'error',
+        text: 'Enter your current password to replace your existing security question.',
+      });
+      return;
+    }
+
+    try {
+      setSavingSecurity(true);
+      const res = await fetch('/api/user/security-question', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question: newQuestion.trim(),
+          answer: newAnswer.trim(),
+          currentPassword: securityCurrentPassword || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Failed to save security question');
+      }
+
+      setSecurityQuestion(json.data?.question ?? newQuestion.trim());
+      setNewQuestion('');
+      setNewAnswer('');
+      setSecurityCurrentPassword('');
+      setSecurityMessage({
+        type: 'success',
+        text: 'Security question saved. You can now use it to reset your password.',
+      });
+    } catch (err: any) {
+      setSecurityMessage({ type: 'error', text: err.message || 'Failed to save security question' });
+    } finally {
+      setSavingSecurity(false);
     }
   };
 
@@ -213,31 +309,36 @@ export default function SettingsPage() {
         <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Lock className="w-4 h-4 text-emerald-600" />
-            <span>Security & Password</span>
+            <span>{hasPassword ? 'Security & Password' : 'Set a Password'}</span>
           </h2>
           <p className="text-xs text-slate-400">
-            Leave blank if you do not want to change your password.
+            {hasPassword
+              ? 'Leave blank if you do not want to change your password.'
+              : 'You signed up with Google, so no password is set yet. Create one to also sign in with your email and password.'}
           </p>
 
           <div className="space-y-3 max-w-md">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Current Password
-              </label>
-              <input
-                type="password"
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
+            {hasPassword && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                New Password
+                {hasPassword ? 'New Password' : 'Password'}
               </label>
               <input
                 type="password"
+                autoComplete="new-password"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="At least 8 chars, 1 uppercase, 1 number"
@@ -247,10 +348,11 @@ export default function SettingsPage() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Confirm New Password
+                {hasPassword ? 'Confirm New Password' : 'Confirm Password'}
               </label>
               <input
                 type="password"
+                autoComplete="new-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
@@ -267,6 +369,109 @@ export default function SettingsPage() {
           >
             {saving ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             <span>{saving ? 'Updating...' : 'Save Settings'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* Security Question (recovery) */}
+      <form
+        onSubmit={handleSecurityQuestionSave}
+        className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs space-y-4"
+      >
+        <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+          <ShieldQuestion className="w-4 h-4 text-emerald-600" />
+          <span>Security Question</span>
+        </h2>
+        <p className="text-xs text-slate-400">
+          {securityQuestion
+            ? 'Your security question is set. You can replace it below — you will need your current password.'
+            : 'Pick your own question and answer. If you ever forget your password, you can reset it by answering this on the "Forgot password" page.'}
+        </p>
+
+        {securityQuestion && (
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
+            <p className="text-[11px] font-medium text-slate-400">Current question</p>
+            <p className="text-sm font-semibold text-slate-900 mt-0.5">{securityQuestion}</p>
+          </div>
+        )}
+
+        {securityMessage && (
+          <div
+            className={`p-2.5 text-xs font-medium rounded-lg border ${
+              securityMessage.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
+            }`}
+          >
+            {securityMessage.text}
+          </div>
+        )}
+
+        <div className="space-y-3 max-w-md">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              {securityQuestion ? 'New Question' : 'Your Question'}
+            </label>
+            <input
+              type="text"
+              required
+              minLength={10}
+              maxLength={200}
+              value={newQuestion}
+              onChange={(e) => setNewQuestion(e.target.value)}
+              placeholder="e.g. What was the name of your first pet?"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Your Answer
+            </label>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={200}
+              value={newAnswer}
+              onChange={(e) => setNewAnswer(e.target.value)}
+              placeholder="Case does not matter"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">
+              Stored securely (hashed). Anyone with the answer can reset your password, so pick
+              something only you know.
+            </p>
+          </div>
+
+          {securityQuestion && hasPassword && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Current Password
+              </label>
+              <input
+                type="password"
+                value={securityCurrentPassword}
+                onChange={(e) => setSecurityCurrentPassword(e.target.value)}
+                placeholder="Required to replace your question"
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingSecurity}
+            className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition shadow-xs disabled:opacity-50"
+          >
+            {savingSecurity ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4" />
+            )}
+            <span>{savingSecurity ? 'Saving...' : securityQuestion ? 'Replace Question' : 'Save Question'}</span>
           </button>
         </div>
       </form>

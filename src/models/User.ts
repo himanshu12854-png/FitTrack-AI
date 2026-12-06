@@ -10,6 +10,8 @@ export interface IUser extends Document {
   role: UserRole;
   firebaseUid?: string;
   password?: string;
+  securityQuestion?: string;
+  securityAnswer?: string;
   image?: string;
   emailVerified?: Date;
   createdAt: Date;
@@ -48,6 +50,15 @@ const UserSchema = new Schema<IUser>(
       trim: true,
     },
     password: {
+      type: String,
+    },
+    securityQuestion: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+    },
+    securityAnswer: {
+      // bcrypt hash of the normalized (lowercased, whitespace-collapsed) answer
       type: String,
     },
     image: {

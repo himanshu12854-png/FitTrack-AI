@@ -13,19 +13,42 @@ export default function RegisterPage() {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [securityQuestion, setSecurityQuestion] = useState('');
+  const [securityAnswer, setSecurityAnswer] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const securityFilled = securityQuestion.trim().length > 0 || securityAnswer.trim().length > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (
+      (securityQuestion.trim().length > 0) !== (securityAnswer.trim().length > 0)
+    ) {
+      setError(
+        'Please fill in both the security question and its answer, or leave both empty.'
+      );
+      return;
+    }
+
     setLoading(true);
 
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, username, email, password }),
+        body: JSON.stringify({
+          name,
+          username,
+          email,
+          password,
+          // Only send when the user filled in the optional security question
+          ...(securityQuestion.trim() && securityAnswer.trim()
+            ? { securityQuestion: securityQuestion.trim(), securityAnswer: securityAnswer.trim() }
+            : {}),
+        }),
       });
 
       const data = await res.json();
@@ -124,6 +147,45 @@ export default function RegisterPage() {
             placeholder="Min 8 chars, 1 uppercase, 1 number"
             className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
+        </div>
+
+        {/* Optional recovery question for the "Forgot password" flow */}
+        <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Security Question <span className="text-slate-400 font-normal">(optional)</span>
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={securityQuestion}
+              onChange={(e) => setSecurityQuestion(e.target.value)}
+              placeholder="e.g. What was the name of your first pet?"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Your Answer{' '}
+              {securityFilled && (
+                <span className="text-amber-600 font-medium">
+                  (fill in both fields or leave both empty)
+                </span>
+              )}
+            </label>
+            <input
+              type="text"
+              maxLength={200}
+              value={securityAnswer}
+              onChange={(e) => setSecurityAnswer(e.target.value)}
+              placeholder="Used to verify you if you forget your password"
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+          <p className="text-[11px] text-slate-400">
+            Pick your own question. If you forget your password, you can reset it by answering
+            this. You can also set one later in Settings.
+          </p>
         </div>
 
         <button

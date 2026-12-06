@@ -39,14 +39,25 @@ export async function PUT(req: Request) {
       user.name = name.trim();
     }
 
-    // Password change
+    // Password change / initial password set
     if (newPassword) {
-      if (!currentPassword) {
-        return NextResponse.json({ success: false, error: 'Current password is required to change password' }, { status: 400 });
-      }
-      const isMatch = await verifyPassword(currentPassword, user.password || '');
-      if (!isMatch) {
-        return NextResponse.json({ success: false, error: 'Current password is incorrect' }, { status: 400 });
+      // Accounts created via Google sign-in have no password yet; they may
+      // set an initial one without providing a current password. Accounts
+      // that already have one must verify it before changing it.
+      if (user.password) {
+        if (!currentPassword) {
+          return NextResponse.json(
+            { success: false, error: 'Current password is required to change password' },
+            { status: 400 }
+          );
+        }
+        const isMatch = await verifyPassword(currentPassword, user.password);
+        if (!isMatch) {
+          return NextResponse.json(
+            { success: false, error: 'Current password is incorrect' },
+            { status: 400 }
+          );
+        }
       }
       user.password = await hashPassword(newPassword);
     }
