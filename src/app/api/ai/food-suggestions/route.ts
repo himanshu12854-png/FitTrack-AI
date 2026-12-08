@@ -89,7 +89,7 @@ function buildSmartFallbackSuggestions(remaining: {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth();
-    const rate = await checkRateLimit(`ai:${user.id}`, 20, 60 * 60_000);
+    const rate = await checkRateLimit(`ai:food:${user.id}`, 30, 60 * 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         {

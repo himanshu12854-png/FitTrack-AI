@@ -20,7 +20,7 @@ const roadmapRequestSchema = z.object({
 export async function POST(req: Request) {
   try {
     const user = await requireAuth();
-    const rate = await checkRateLimit(`ai:${user.id}`, 20, 60 * 60_000);
+    const rate = await checkRateLimit(`ai:plan:${user.id}`, 10, 60 * 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         {
