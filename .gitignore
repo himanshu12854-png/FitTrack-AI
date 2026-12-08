@@ -41,3 +41,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .neon
+
+# local scratch files
+/hello.ts
+/neon.ts
+/src.zip
