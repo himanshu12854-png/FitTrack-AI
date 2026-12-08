@@ -8,6 +8,7 @@ import WorkoutPlan from '@/models/WorkoutPlan';
 import { chatWithFitnessAssistant, FitnessContext, getGeminiErrorMessage } from '@/lib/gemini';
 import { aiChatMessageSchema } from '@/lib/validations';
 import { getTodayDate } from '@/lib/utils';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +31,16 @@ async function removeExpiredChats(userId: string | undefined) {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth();
+    const rate = await checkRateLimit(`ai:${user.id}`, 20, 60 * 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `AI rate limit exceeded. Try again in ${Math.ceil(rate.retryAfterSec / 60)} minute(s).`,
+        },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
+      );
+    }
     const body = await req.json();
 
     const validated = aiChatMessageSchema.safeParse(body);

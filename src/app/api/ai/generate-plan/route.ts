@@ -3,6 +3,7 @@ import { requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import UserFitnessProfile from '@/models/UserFitnessProfile';
 import { generateAIStructuredPlan } from '@/lib/gemini';
+import { checkRateLimit } from '@/lib/rate-limit';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +15,16 @@ const planPromptSchema = z.object({
 export async function POST(req: Request) {
   try {
     const user = await requireAuth();
+    const rate = await checkRateLimit(`ai:${user.id}`, 20, 60 * 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `AI rate limit exceeded. Try again in ${Math.ceil(rate.retryAfterSec / 60)} minute(s).`,
+        },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
+      );
+    }
     const body = await req.json();
 
     const validated = planPromptSchema.safeParse(body);

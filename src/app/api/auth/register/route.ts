@@ -4,9 +4,21 @@ import User from '@/models/User';
 import UserFitnessProfile from '@/models/UserFitnessProfile';
 import { hashPassword, normalizeSecurityAnswer } from '@/lib/password';
 import { registerSchemaWithSecurity } from '@/lib/validations';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 export async function POST(req: Request) {
   try {
+    const rate = await checkRateLimit(`register:${getClientIp(req)}`, 5, 60 * 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Too many registration attempts. Try again in ${Math.ceil(rate.retryAfterSec / 60)} minute(s).`,
+        },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json();
     const validatedData = registerSchemaWithSecurity.safeParse(body);
 

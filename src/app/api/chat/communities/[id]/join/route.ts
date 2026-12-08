@@ -45,14 +45,14 @@ export async function POST(
       });
     }
 
-    const rate = checkRateLimit(`comm:join:${userId}`, 10, 60_000);
+    const rate = await checkRateLimit(`comm:join:${userId}`, 10, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         {
           success: false,
           error: `Too many join requests. Try again in ${rate.retryAfterSec}s.`,
         },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
       );
     }
 

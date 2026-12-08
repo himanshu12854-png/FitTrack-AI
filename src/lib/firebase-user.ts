@@ -19,9 +19,17 @@ export async function authenticateWithFirebaseToken(idToken: string): Promise<{
   const verified = await verifyFirebaseIdToken(idToken);
   await connectDB();
 
-  let user: IUser | null = await User.findOne({
-    $or: [{ firebaseUid: verified.uid }, { email: verified.email }],
-  });
+  let user: IUser | null = await User.findOne({ firebaseUid: verified.uid });
+
+  if (!user) {
+    const existingByEmail = await User.findOne({ email: verified.email });
+    if (existingByEmail) {
+      if (!verified.emailVerified) {
+        throw new Error('Firebase email is not verified.');
+      }
+      user = existingByEmail;
+    }
+  }
 
   if (!user) {
     user = await User.create({

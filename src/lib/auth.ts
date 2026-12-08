@@ -5,6 +5,7 @@ import User from '@/models/User';
 import authConfig from '@/auth.config';
 import { verifyPassword } from './password';
 import { authenticateWithFirebaseToken } from './firebase-user';
+import { checkRateLimit, getClientIp } from './rate-limit';
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
   ...authConfig,
@@ -16,15 +17,26 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, request) {
         if (!credentials?.email || !credentials?.password) {
+          return null;
+        }
+
+        const normalizedEmail = (credentials.email as string).toLowerCase().trim();
+        const clientIp = request instanceof Request ? getClientIp(request) : 'unknown';
+        const rate = await checkRateLimit(
+          `login:${clientIp}:${normalizedEmail}`,
+          10,
+          10 * 60_000
+        );
+        if (!rate.allowed) {
           return null;
         }
 
         await connectDB();
 
         const user = await User.findOne({
-          email: (credentials.email as string).toLowerCase().trim(),
+          email: normalizedEmail,
         })
           .select('_id name username email role image password')
           .lean();

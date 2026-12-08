@@ -5,6 +5,7 @@ import UserFitnessProfile from '@/models/UserFitnessProfile';
 import DietLog from '@/models/DietLog';
 import { getTodayDate } from '@/lib/utils';
 import { geminiClient } from '@/lib/gemini';
+import { checkRateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -88,6 +89,16 @@ function buildSmartFallbackSuggestions(remaining: {
 export async function POST(req: Request) {
   try {
     const user = await requireAuth();
+    const rate = await checkRateLimit(`ai:${user.id}`, 20, 60 * 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `AI rate limit exceeded. Try again in ${Math.ceil(rate.retryAfterSec / 60)} minute(s).`,
+        },
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
+      );
+    }
     const body = await req.json().catch(() => ({}));
     const requestedDate = typeof body?.date === 'string' ? body.date : undefined;
 

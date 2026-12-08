@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireAdmin } from '@/lib/auth-utils';
 import { ensureNeonSchema, getNeonPool } from '@/lib/neon/postgres';
 import { getNeonAuth } from '@/lib/auth/server';
 import { callGatewayChatCompletion, listGatewayModels } from '@/lib/neon/ai-gateway';
@@ -6,11 +7,30 @@ import { getNeonStorage } from '@/lib/neon/storage';
 import { invokeNeonFunction } from '@/lib/neon/functions';
 import { sealActivityFeedQuery } from '@/lib/neon/realtime';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * Exercises all 6 wired Neon services (Postgres, Auth, AI Gateway, Object Storage,
  * Functions, and Realtime) and reports live status for each.
  */
 export async function GET() {
+  if (process.env.NODE_ENV === 'production' && process.env.ENABLE_NEON_VERIFY !== 'true') {
+    return NextResponse.json({ success: false, error: 'Not found' }, { status: 404 });
+  }
+
+  try {
+    await requireAdmin();
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : '';
+    if (message === 'Forbidden') {
+      return NextResponse.json(
+        { success: false, error: 'Forbidden: Admin access required' },
+        { status: 403 }
+      );
+    }
+    return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
   const results: Record<string, unknown> = {};
 
   // 1. Lakebase Postgres (unpooled schema + pooled query)

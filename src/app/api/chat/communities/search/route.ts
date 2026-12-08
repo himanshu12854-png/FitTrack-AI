@@ -10,11 +10,11 @@ export async function GET(req: Request) {
     const sessionUser = await requireAuth();
     const userId = sessionUser.id!;
 
-    const rate = checkRateLimit(`comm:search:${userId}`, 30, 60_000);
+    const rate = await checkRateLimit(`comm:search:${userId}`, 30, 60_000);
     if (!rate.allowed) {
       return NextResponse.json(
         { success: false, error: `Rate limit exceeded. Retry in ${rate.retryAfterSec}s.` },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rate.retryAfterSec) } }
       );
     }
 

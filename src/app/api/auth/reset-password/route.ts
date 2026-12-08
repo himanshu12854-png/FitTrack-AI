@@ -3,15 +3,9 @@ import { connectDB } from '@/lib/db';
 import User from '@/models/User';
 import { hashPassword, verifyPassword, normalizeSecurityAnswer } from '@/lib/password';
 import { resetPasswordSchema } from '@/lib/validations';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
-
-function getClientKey(req: Request): string {
-  const fwd = req.headers.get('x-forwarded-for');
-  if (fwd) return fwd.split(',')[0].trim();
-  return req.headers.get('x-real-ip') || 'unknown';
-}
 
 /**
  * POST /api/auth/reset-password
@@ -38,8 +32,8 @@ export async function POST(req: Request) {
     const { identifier, answer, password } = validated.data;
     const normalizedIdentifier = identifier.toLowerCase();
 
-    const rate = checkRateLimit(
-      `sq-reset:${getClientKey(req)}:${normalizedIdentifier}`,
+    const rate = await checkRateLimit(
+      `sq-reset:${getClientIp(req)}:${normalizedIdentifier}`,
       5,
       15 * 60_000
     );
