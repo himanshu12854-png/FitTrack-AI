@@ -57,6 +57,7 @@ export default function DashboardHeader() {
     { name: 'Community Chat', href: '/dashboard/chat' },
     { name: 'Private Communities', href: '/dashboard/communities' },
     { name: 'Profile', href: '/dashboard/profile' },
+    { name: 'Account Settings', href: '/dashboard/settings' },
   ];
 
   return (

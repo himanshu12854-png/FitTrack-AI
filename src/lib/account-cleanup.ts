@@ -9,6 +9,7 @@ import ExerciseHistory from '@/models/ExerciseHistory';
 import AIConversation from '@/models/AIConversation';
 import { getNeonPool } from '@/lib/neon/postgres';
 import { getRedisClient } from '@/lib/redis';
+import { handleUserDeletedCommunities } from '@/lib/chat-social';
 
 /**
  * Deletes a user and all associated data across MongoDB, Neon Postgres, and Redis.
@@ -19,6 +20,14 @@ export async function deleteUserAndAllData(userId: string): Promise<boolean> {
   const userObjectId = new mongoose.Types.ObjectId(userId);
   const existing = await User.exists({ _id: userObjectId });
   if (!existing) return false;
+
+  // Communities: promote a successor where this user is the last admin so no
+  // community is left admin-less (non-fatal if Postgres is unconfigured).
+  try {
+    await handleUserDeletedCommunities(userId);
+  } catch (pgErr) {
+    console.error('[account-cleanup] community succession error:', pgErr);
+  }
 
   await Promise.all([
     DietLog.deleteMany({ userId: userObjectId }),
@@ -38,6 +47,8 @@ export async function deleteUserAndAllData(userId: string): Promise<boolean> {
     await pool.query(`DELETE FROM peer_chat_rooms WHERE user_a = $1 OR user_b = $1`, [userId]);
     await pool.query(`DELETE FROM blocked_users WHERE blocker_id = $1 OR blocked_id = $1`, [userId]);
     await pool.query(`DELETE FROM chat_community_members WHERE user_id = $1`, [userId]);
+    await pool.query(`DELETE FROM chat_community_join_requests WHERE user_id = $1`, [userId]);
+    await pool.query(`DELETE FROM chat_community_notifications WHERE user_id = $1`, [userId]);
     await pool.query(`DELETE FROM chat_community_messages WHERE sender_id = $1`, [userId]);
   } catch (pgErr) {
     console.error('[account-cleanup] Postgres cleanup error:', pgErr);

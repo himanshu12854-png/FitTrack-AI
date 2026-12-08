@@ -681,14 +681,18 @@ export async function getJoinRequestsForCommunity(
     : [];
   const userMap = new Map(users.map((u) => [u._id.toString(), u]));
 
-  return res.rows.map((r) => {
-    const u = userMap.get(r.user_id);
+  // Orphaned requests (user no longer exists in MongoDB) are hidden entirely
+  // instead of being rendered as a placeholder member.
+  const visibleRows = res.rows.filter((r) => userMap.has(r.user_id));
+
+  return visibleRows.map((r) => {
+    const u = userMap.get(r.user_id)!;
     return {
       id: r.id,
       communityId: r.community_id,
       userId: r.user_id,
-      userName: u?.name || 'Athlete',
-      userUsername: u?.username || '',
+      userName: u.name || u.username || 'Member',
+      userUsername: u.username || '',
       status: r.status as JoinRequestStatus,
       reviewedBy: r.reviewed_by,
       reviewedAt: r.reviewed_at ? new Date(r.reviewed_at).toISOString() : null,
@@ -842,23 +846,258 @@ export async function getCommunityMembers(
     : [];
   const userMap = new Map(users.map((u) => [u._id.toString(), u]));
 
-  const rawMembers: CommunityMember[] = res.rows.map((r) => {
-    const u = userMap.get(r.user_id);
-    return {
-      communityId: r.community_id,
-      userId: r.user_id,
-      name: u?.name || 'Athlete',
-      username: u?.username || '',
-      image: u?.image,
-      role: (r.role === 'admin' ? 'admin' : 'member') as CommunityRole,
-      joinedAt: new Date(r.joined_at).toISOString(),
-    };
-  });
+  const rawMembers: CommunityMember[] = res.rows
+    .filter((r) => userMap.has(r.user_id))
+    .map((r) => {
+      const u = userMap.get(r.user_id)!;
+      return {
+        communityId: r.community_id,
+        userId: r.user_id,
+        name: u.name || u.username || 'Member',
+        username: u.username || '',
+        image: u.image,
+        role: (r.role === 'admin' ? 'admin' : 'member') as CommunityRole,
+        joinedAt: new Date(r.joined_at).toISOString(),
+      };
+    });
 
   return filterVisibleMembers(rawMembers, ctx.isSuperadmin, superadminIds, createdBy);
 }
 
 export const getVisibleMembers = getCommunityMembers;
+
+/** Demo chat senders that exist only in `chat_community_messages`, never as real members. */
+const DEMO_SENDER_IDS = new Set(['demo-coach-alex', 'demo-priya']);
+
+/** Matches 24-char hex MongoDB ObjectId strings. */
+const OBJECT_ID_RE = /^[a-f\d]{24}$/i;
+
+/**
+ * Promotes a successor admin for `communityId`, ignoring the member ids in
+ * `excludeIds` (e.g. an orphaned or departing admin). Preference order:
+ * 1. the community creator, if they are still a valid member,
+ * 2. the oldest remaining member (earliest `joined_at`).
+ * Returns the promoted member, or null when no valid candidate exists.
+ */
+async function ensureAdminSuccession(
+  communityId: string,
+  excludeIds: string[]
+): Promise<{ communityId: string; userId: string; name: string } | null> {
+  const pool = getNeonPool();
+  const memberRes = await pool.query<{ user_id: string; joined_at: Date }>(
+    `SELECT user_id, joined_at
+     FROM chat_community_members
+     WHERE community_id = $1 AND NOT (user_id = ANY($2::text[]))
+     ORDER BY joined_at ASC`,
+    [communityId, excludeIds]
+  );
+  if (memberRes.rows.length === 0) return null;
+
+  const commRes = await pool.query<{ created_by: string }>(
+    `SELECT created_by FROM chat_communities WHERE id = $1`,
+    [communityId]
+  );
+  const createdBy = commRes.rows[0]?.created_by || null;
+
+  await connectDB();
+  const candidateIds = memberRes.rows
+    .map((r) => r.user_id)
+    .filter((id) => OBJECT_ID_RE.test(id));
+  const users = candidateIds.length
+    ? await User.find({ _id: { $in: candidateIds } }).select('_id name').lean()
+    : [];
+  const validIds = new Set(users.map((u) => u._id.toString()));
+  const validRows = memberRes.rows.filter((r) => validIds.has(r.user_id));
+  if (validRows.length === 0) return null;
+
+  const creatorRow = createdBy ? validRows.find((r) => r.user_id === createdBy) : undefined;
+  const chosen = creatorRow?.user_id || validRows[0].user_id;
+
+  await pool.query(
+    `UPDATE chat_community_members SET role = 'admin' WHERE community_id = $1 AND user_id = $2`,
+    [communityId, chosen]
+  );
+
+  const chosenUser = users.find((u) => u._id.toString() === chosen);
+  return { communityId, userId: chosen, name: chosenUser?.name || 'Member' };
+}
+
+export interface OrphanCleanupResult {
+  removedMembers: number;
+  removedJoinRequests: number;
+  removedNotifications: number;
+  promotedAdmins: Array<{ communityId: string; userId: string; name: string }>;
+}
+
+/**
+ * Deletes `chat_community_members` / `chat_community_join_requests` /
+ * `chat_community_notifications` rows whose `user_id` has no matching MongoDB
+ * user (orphaned memberships, e.g. from deleted accounts). If a community's only
+ * admin was an orphan, the oldest remaining valid member (or the community
+ * creator, when still a member) is promoted to admin first.
+ *
+ * Demo sender ids that only exist in `chat_community_messages` are excluded;
+ * those messages keep their denormalized sender names.
+ */
+export async function cleanupOrphanCommunityMembers(): Promise<OrphanCleanupResult> {
+  await ensureChatSchema();
+  const pool = getNeonPool();
+
+  const refsRes = await pool.query<{ user_id: string }>(
+    `SELECT DISTINCT user_id FROM (
+       SELECT user_id FROM chat_community_members
+       UNION
+       SELECT user_id FROM chat_community_join_requests
+       UNION
+       SELECT user_id FROM chat_community_notifications
+     ) refs`
+  );
+  const candidateIds = refsRes.rows
+    .map((r) => r.user_id)
+    .filter((id) => !DEMO_SENDER_IDS.has(id));
+  // Ids that are not valid ObjectIds can never match a Mongo user and are
+  // treated as orphans directly.
+  const objectIdLike = candidateIds.filter((id) => OBJECT_ID_RE.test(id));
+  const junkIds = candidateIds.filter((id) => !OBJECT_ID_RE.test(id));
+  const orphans = new Set(junkIds);
+  if (objectIdLike.length) {
+    await connectDB();
+    const users = await User.find({ _id: { $in: objectIdLike } }).select('_id').lean();
+    const validIds = new Set(users.map((u) => u._id.toString()));
+    for (const id of objectIdLike) {
+      if (!validIds.has(id)) orphans.add(id);
+    }
+  }
+  const orphanIds = Array.from(orphans);
+  if (orphanIds.length === 0) {
+    return { removedMembers: 0, removedJoinRequests: 0, removedNotifications: 0, promotedAdmins: [] };
+  }
+
+  // Promote successors in communities whose only admins are orphans
+  const promotedAdmins: OrphanCleanupResult['promotedAdmins'] = [];
+  const adminRes = await pool.query<{ community_id: string }>(
+    `SELECT DISTINCT community_id
+     FROM chat_community_members
+     WHERE user_id = ANY($1::text[]) AND role = 'admin'`,
+    [orphanIds]
+  );
+  for (const row of adminRes.rows) {
+    const remainingAdmins = await pool.query(
+      `SELECT 1
+       FROM chat_community_members
+       WHERE community_id = $1 AND role = 'admin' AND NOT (user_id = ANY($2::text[]))`,
+      [row.community_id, orphanIds]
+    );
+    if ((remainingAdmins.rowCount || 0) > 0) continue;
+    const successor = await ensureAdminSuccession(row.community_id, orphanIds);
+    if (successor) promotedAdmins.push(successor);
+  }
+
+  const removedMembers = await pool.query(
+    `DELETE FROM chat_community_members WHERE user_id = ANY($1::text[])`,
+    [orphanIds]
+  );
+  const removedJoinRequests = await pool.query(
+    `DELETE FROM chat_community_join_requests WHERE user_id = ANY($1::text[])`,
+    [orphanIds]
+  );
+  const removedNotifications = await pool.query(
+    `DELETE FROM chat_community_notifications WHERE user_id = ANY($1::text[])`,
+    [orphanIds]
+  );
+
+  return {
+    removedMembers: removedMembers.rowCount || 0,
+    removedJoinRequests: removedJoinRequests.rowCount || 0,
+    removedNotifications: removedNotifications.rowCount || 0,
+    promotedAdmins,
+  };
+}
+
+/**
+ * Community bookkeeping to run when a user account is being deleted: for every
+ * community where the user is the last admin, promote a successor so the
+ * community never ends up admin-less. Membership rows themselves are removed
+ * by the account-cleanup Postgres pass.
+ */
+export async function handleUserDeletedCommunities(userId: string): Promise<void> {
+  await ensureChatSchema();
+  const pool = getNeonPool();
+  const res = await pool.query<{ community_id: string }>(
+    `SELECT community_id
+     FROM chat_community_members
+     WHERE user_id = $1 AND role = 'admin'`,
+    [userId]
+  );
+  for (const row of res.rows) {
+    const otherAdmins = await pool.query(
+      `SELECT 1
+       FROM chat_community_members
+       WHERE community_id = $1 AND role = 'admin' AND user_id <> $2`,
+      [row.community_id, userId]
+    );
+    if ((otherAdmins.rowCount || 0) === 0) {
+      await ensureAdminSuccession(row.community_id, [userId]);
+    }
+  }
+}
+
+/**
+ * Promotes a member to community admin, optionally transferring admin away
+ * from the caller (promote target, demote caller). The caller must be a
+ * community admin or a web-app superadmin, and a community always keeps at
+ * least one admin.
+ */
+export async function setCommunityMemberRole(params: {
+  communityId: string;
+  targetUserId: string;
+  actorId: string;
+  action: 'promote' | 'transfer';
+}): Promise<{ userId: string; role: CommunityRole }> {
+  const ctx = await getCommunityAuthContext(params.communityId, params.actorId);
+  if (!canManageMembers(ctx)) {
+    throw new Error('Forbidden');
+  }
+  if (params.action === 'transfer' && !(ctx.isMember && ctx.memberRole === 'admin')) {
+    throw new Error('Only a community admin can transfer admin');
+  }
+  if (params.targetUserId === params.actorId) {
+    throw new Error('You cannot change your own role');
+  }
+
+  const pool = getNeonPool();
+  const memberRes = await pool.query(
+    `SELECT 1 FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
+    [params.communityId, params.targetUserId]
+  );
+  if ((memberRes.rowCount || 0) === 0) {
+    throw new Error('User is not a member of this community');
+  }
+
+  await pool.query(
+    `UPDATE chat_community_members SET role = 'admin' WHERE community_id = $1 AND user_id = $2`,
+    [params.communityId, params.targetUserId]
+  );
+
+  if (params.action === 'transfer') {
+    await pool.query(
+      `UPDATE chat_community_members SET role = 'member' WHERE community_id = $1 AND user_id = $2`,
+      [params.communityId, params.actorId]
+    );
+  }
+
+  // Safety net: the community must always keep at least one admin.
+  const adminRes = await pool.query(
+    `SELECT 1 FROM chat_community_members WHERE community_id = $1 AND role = 'admin'`,
+    [params.communityId]
+  );
+  if ((adminRes.rowCount || 0) === 0) {
+    throw new Error('A community must keep at least one admin');
+  }
+
+  return { userId: params.targetUserId, role: 'admin' };
+}
+
 
 /**
  * Removes any legacy superadmin rows from `chat_community_members` so superadmins
@@ -932,15 +1171,18 @@ export async function getAdminJoinRequestNotifications(
   const users = await User.find({ _id: { $in: userIds } }).select('name username').lean();
   const userMap = new Map(users.map((u) => [u._id.toString(), u]));
 
-  return res.rows.map((r) => {
-    const u = userMap.get(r.user_id);
+  // Orphaned notifications (user no longer exists) are hidden entirely.
+  const visibleRows = res.rows.filter((r) => userMap.has(r.user_id));
+
+  return visibleRows.map((r) => {
+    const u = userMap.get(r.user_id)!;
     return {
       id: r.id,
       communityId: r.community_id,
       communityName: r.community_name,
       userId: r.user_id,
-      userName: u?.name || 'Athlete',
-      userUsername: u?.username || '',
+      userName: u.name || u.username || 'Member',
+      userUsername: u.username || '',
       createdAt: new Date(r.created_at).toISOString(),
     };
   });
@@ -993,9 +1235,18 @@ export async function transferCommunityAdmin(
     [communityId, targetUserId]
   );
 
+  // "Pass admin" transfers the role: the caller steps down to member
+  // (web-app superadmins are not members, so there is nothing to demote).
+  if (ctx.isMember && ctx.memberRole === 'admin') {
+    await pool.query(
+      `UPDATE chat_community_members SET role = 'member' WHERE community_id = $1 AND user_id = $2`,
+      [communityId, actorId]
+    );
+  }
+
   return {
     userId: targetUserId,
-    name: targetUser.name || 'Athlete',
+    name: targetUser.name || targetUser.username || 'Member',
     username: targetUser.username || normalized,
   };
 }
@@ -1022,6 +1273,25 @@ export async function removeCommunityMember(
   }
 
   const pool = getNeonPool();
+
+  // Never leave the community without an admin: if the target is the last
+  // admin, promote a successor first.
+  const targetRes = await pool.query<{ role: string }>(
+    `SELECT role FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
+    [communityId, targetUserId]
+  );
+  if (targetRes.rows[0]?.role === 'admin') {
+    const otherAdmins = await pool.query(
+      `SELECT 1
+       FROM chat_community_members
+       WHERE community_id = $1 AND role = 'admin' AND user_id <> $2`,
+      [communityId, targetUserId]
+    );
+    if ((otherAdmins.rowCount || 0) === 0) {
+      await ensureAdminSuccession(communityId, [targetUserId]);
+    }
+  }
+
   const res = await pool.query(
     `DELETE FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
     [communityId, targetUserId]
@@ -1097,6 +1367,25 @@ export async function deleteCommunityMessage(
 export async function leaveCommunity(communityId: string, userId: string): Promise<void> {
   await ensureChatSchema();
   const pool = getNeonPool();
+
+  // Never leave the community without an admin: if the caller is the last
+  // admin, promote a successor first.
+  const ownRes = await pool.query<{ role: string }>(
+    `SELECT role FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
+    [communityId, userId]
+  );
+  if (ownRes.rows[0]?.role === 'admin') {
+    const otherAdmins = await pool.query(
+      `SELECT 1
+       FROM chat_community_members
+       WHERE community_id = $1 AND role = 'admin' AND user_id <> $2`,
+      [communityId, userId]
+    );
+    if ((otherAdmins.rowCount || 0) === 0) {
+      await ensureAdminSuccession(communityId, [userId]);
+    }
+  }
+
   await pool.query(
     `DELETE FROM chat_community_members WHERE community_id = $1 AND user_id = $2`,
     [communityId, userId]

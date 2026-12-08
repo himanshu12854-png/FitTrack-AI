@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSession } from 'next-auth/react';
 import {
   Search,
   Users,
@@ -18,6 +19,8 @@ import {
   Sparkles,
   Eye,
   Bell,
+  ShieldCheck,
+  ArrowRightLeft,
 } from 'lucide-react';
 import type {
   Community,
@@ -54,8 +57,10 @@ export default function CommunitiesPage() {
   const [pendingRequests, setPendingRequests] = useState<JoinRequest[]>([]);
   const [adminMembers, setAdminMembers] = useState<CommunityMember[]>([]);
   const [adminLoading, setAdminLoading] = useState(false);
-  const [transferUsername, setTransferUsername] = useState('');
   const [deletingCommunity, setDeletingCommunity] = useState(false);
+
+  const { data: session } = useSession();
+  const currentUserId = session?.user?.id || null;
 
   // Notifications modal
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -281,26 +286,37 @@ export default function CommunitiesPage() {
     }
   };
 
-  const handleTransferAdmin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminCommunity || !transferUsername.trim()) return;
+  const handleMemberRole = async (member: CommunityMember, action: 'promote' | 'transfer') => {
+    if (!adminCommunity) return;
+    const confirmMsg =
+      action === 'transfer'
+        ? `Transfer community admin to ${member.name}? You will become a regular member.`
+        : `Make ${member.name} an admin of "${adminCommunity.name}"?`;
+    if (!window.confirm(confirmMsg)) return;
     try {
       setError(null);
       const res = await fetch(
-        `/api/chat/communities/${encodeURIComponent(adminCommunity.id)}/members`,
+        `/api/chat/communities/${encodeURIComponent(adminCommunity.id)}/members/${encodeURIComponent(
+          member.userId
+        )}/role`,
         {
-          method: 'PATCH',
+          method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: transferUsername.trim() }),
+          body: JSON.stringify({ action }),
         }
       );
       const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to pass admin');
-      setTransferUsername('');
-      setStatusMessage(`Passed community admin to @${json.data.username}.`);
-      await openAdminPanel(adminCommunity);
+      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to update role');
+      if (action === 'transfer') {
+        setStatusMessage(`Community admin transferred to ${member.name}.`);
+        setAdminCommunity(null);
+        await loadAll();
+      } else {
+        setStatusMessage(`${member.name} is now an admin.`);
+        await openAdminPanel(adminCommunity);
+      }
     } catch (err: any) {
-      setError(err.message || 'Failed to pass community admin');
+      setError(err.message || 'Failed to update member role');
     }
   };
 
@@ -870,49 +886,52 @@ export default function CommunitiesPage() {
               {adminMembers.map((m) => (
                 <div
                   key={m.userId}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex items-center justify-between text-xs"
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                 >
                   <div>
                     <span className="font-semibold text-slate-900">{m.name}</span>
                     {m.username && <span className="text-slate-400 ml-1">@{m.username}</span>}
                     <span className="text-slate-400 ml-2 capitalize">({m.role})</span>
                   </div>
-                  {m.role !== 'admin' && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveMember(m.userId)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-rose-700 bg-rose-50 border border-rose-200 rounded-lg font-semibold hover:bg-rose-100"
-                    >
-                      <UserMinus className="w-3.5 h-3.5" />
-                      Remove
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {m.role !== 'admin' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleMemberRole(m, 'promote')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg font-semibold hover:bg-emerald-100"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          Make Admin
+                        </button>
+                        {adminCommunity.memberRole === 'admin' &&
+                          currentUserId &&
+                          m.userId !== currentUserId && (
+                            <button
+                              type="button"
+                              onClick={() => handleMemberRole(m, 'transfer')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg font-semibold hover:bg-indigo-100"
+                            >
+                              <ArrowRightLeft className="w-3.5 h-3.5" />
+                              Transfer Admin
+                            </button>
+                          )}
+                      </>
+                    )}
+                    {m.role !== 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMember(m.userId)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-rose-700 bg-rose-50 border border-rose-200 rounded-lg font-semibold hover:bg-rose-100"
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
-
-            {/* Pass Community Admin */}
-            <form onSubmit={handleTransferAdmin} className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
-              <h4 className="text-xs font-bold text-slate-700">Pass Community Admin</h4>
-              <p className="text-[11px] text-slate-500">
-                Enter the @username of an existing member to pass community admin access to them.
-              </p>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={transferUsername}
-                  onChange={(e) => setTransferUsername(e.target.value)}
-                  placeholder="@username"
-                  className="flex-1 px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg"
-                >
-                  Pass Admin
-                </button>
-              </div>
-            </form>
 
             {/* Danger Zone: Delete Community */}
             <div className="pt-2 border-t border-slate-200 flex justify-end">
