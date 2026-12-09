@@ -24,16 +24,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
         const normalizedEmail = (credentials.email as string).toLowerCase().trim();
         const clientIp = request instanceof Request ? getClientIp(request) : 'unknown';
-        const rate = await checkRateLimit(
-          `login:${clientIp}:${normalizedEmail}`,
-          10,
-          10 * 60_000
-        );
+        const [rate] = await Promise.all([
+          checkRateLimit(`login:${clientIp}:${normalizedEmail}`, 10, 10 * 60_000),
+          connectDB(),
+        ]);
         if (!rate.allowed) {
           return null;
         }
-
-        await connectDB();
 
         const user = await User.findOne({
           email: normalizedEmail,

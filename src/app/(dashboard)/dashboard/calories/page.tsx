@@ -22,12 +22,10 @@ import { getTodayDate } from '@/lib/utils';
 import { RECOMMENDED_DAILY_INTAKE } from '@/lib/nutrition';
 import {
   energyToKcal,
-  foodPortionToGrams,
   gramsToMacro,
   kcalToEnergy,
   macroToGrams,
   type EnergyUnit,
-  type FoodPortionUnit,
   type MacroMassUnit,
 } from '@/lib/units';
 import { IFoodEntry, IMicronutrients, MealType, NutrientSource } from '@/types';
@@ -89,7 +87,6 @@ export default function CaloriesPage() {
   const [fats, setFats] = useState<number | ''>('');
   const [servingSize, setServingSize] = useState('1 serving');
   const [servingQuantity, setServingQuantity] = useState<number | ''>(1);
-  const [portionUnit, setPortionUnit] = useState<'serving' | FoodPortionUnit>('serving');
   const [energyUnit, setEnergyUnit] = useState<EnergyUnit>('kcal');
   const [proteinUnit, setProteinUnit] = useState<MacroMassUnit>('g');
   const [carbsUnit, setCarbsUnit] = useState<MacroMassUnit>('g');
@@ -1067,67 +1064,30 @@ export default function CaloriesPage() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Serving Description
+                      Serving Amount
                     </label>
                     <input
                       type="text"
-                      placeholder="e.g. 150g or 1 cup"
+                      placeholder="e.g. 150g or 1 bowl"
                       value={servingSize}
                       onChange={(e) => setServingSize(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <label className="block text-xs font-semibold text-slate-700">
-                        Quantity &amp; Unit
-                      </label>
-                      <select
-                        aria-label="Food portion unit"
-                        value={portionUnit}
-                        onChange={(e) => {
-                          const next = e.target.value as 'serving' | FoodPortionUnit;
-                          setPortionUnit(next);
-                          if (next !== 'serving') {
-                            const qty = Number(servingQuantity) || 1;
-                            try {
-                              const grams = foodPortionToGrams(qty, next);
-                              setServingSize(`${qty} ${next} (${grams}g)`);
-                            } catch {
-                              setServingSize(`${qty} ${next}`);
-                            }
-                          }
-                        }}
-                        className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5 focus:outline-none"
-                      >
-                        <option value="serving">serving</option>
-                        <option value="g">g</option>
-                        <option value="oz">oz</option>
-                        <option value="lb">lb</option>
-                        <option value="ml">ml</option>
-                        <option value="cup">cup</option>
-                        <option value="tbsp">tbsp</option>
-                        <option value="tsp">tsp</option>
-                        <option value="piece">piece</option>
-                      </select>
-                    </div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Serving Quantity
+                    </label>
                     <input
                       type="number"
                       step="any"
                       min="0.01"
                       required
+                      placeholder="e.g. 1"
                       value={servingQuantity}
                       onChange={(e) => {
                         const nextQty = e.target.value === '' ? '' : Number(e.target.value);
                         setServingQuantity(nextQty);
-                        if (portionUnit !== 'serving' && typeof nextQty === 'number' && nextQty > 0) {
-                          try {
-                            const grams = foodPortionToGrams(nextQty, portionUnit);
-                            setServingSize(`${nextQty} ${portionUnit} (${grams}g)`);
-                          } catch {
-                            setServingSize(`${nextQty} ${portionUnit}`);
-                          }
-                        }
                       }}
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />

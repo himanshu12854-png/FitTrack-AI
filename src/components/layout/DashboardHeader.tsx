@@ -2,23 +2,25 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { Menu, X, PlusCircle, Activity, Sparkles, LogOut } from 'lucide-react';
-import { signOut, useSession } from 'next-auth/react';
-import { signOutFirebase } from '@/lib/firebase-client';
+import { useSession } from 'next-auth/react';
+import { performInstantLogout } from '@/lib/client-logout';
 import { formatDate } from '@/lib/utils';
 
 export default function DashboardHeader() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [todayLabel, setTodayLabel] = useState('');
   const pathname = usePathname();
+  const router = useRouter();
   const { data: session } = useSession();
 
   // Formatting a date during the server render can disagree with the user's
   // browser timezone and cause a hydration mismatch that breaks click events.
   useEffect(() => {
     setTodayLabel(formatDate(new Date()));
-  }, []);
+    router.prefetch('/login?logout=1');
+  }, [router]);
 
   const getPageTitle = () => {
     switch (pathname) {
@@ -122,9 +124,9 @@ export default function DashboardHeader() {
           <div className="pt-3 mt-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={async () => {
-                await signOutFirebase();
-                await signOut({ callbackUrl: '/login' });
+              onClick={() => {
+                setMobileMenuOpen(false);
+                performInstantLogout(router);
               }}
               className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold text-rose-700 hover:bg-rose-50 transition"
             >

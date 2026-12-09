@@ -1,9 +1,10 @@
 'use client';
 
+import { useEffect } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { signOut, useSession } from 'next-auth/react';
-import { signOutFirebase } from '@/lib/firebase-client';
+import { usePathname, useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
+import { performInstantLogout } from '@/lib/client-logout';
 import {
   LayoutDashboard,
   Utensils,
@@ -21,7 +22,12 @@ import {
 
 export default function DashboardSidebar() {
   const pathname = usePathname();
+  const router = useRouter();
   const { data: session } = useSession();
+
+  useEffect(() => {
+    router.prefetch('/login?logout=1');
+  }, [router]);
 
   const navigation = [
     { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
@@ -94,10 +100,8 @@ export default function DashboardSidebar() {
             </div>
           </div>
           <button
-            onClick={async () => {
-              await signOutFirebase();
-              await signOut({ callbackUrl: '/login' });
-            }}
+            type="button"
+            onClick={() => performInstantLogout(router)}
             className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
             title="Log Out"
           >

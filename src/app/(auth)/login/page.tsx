@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
 import { ArrowRight, RefreshCw, CheckCircle2 } from 'lucide-react';
 import GoogleSignInButton from '@/components/auth/GoogleSignInButton';
+import { waitForPendingLogout } from '@/lib/client-logout';
 
 const RATE_LIMIT_STORAGE_KEY = 'fittrack_login_rate_limit';
 const MAX_FAILED_ATTEMPTS = 5;
@@ -76,12 +77,13 @@ function LoginForm() {
   const [remainingMs, setRemainingMs] = useState(0);
 
   useEffect(() => {
+    router.prefetch('/dashboard');
     const state = readRateLimit();
     if (state.lockedUntil && state.lockedUntil > Date.now()) {
       setLockedUntil(state.lockedUntil);
       setRemainingMs(state.lockedUntil - Date.now());
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     if (!lockedUntil) {
@@ -114,6 +116,7 @@ function LoginForm() {
     setLoading(true);
 
     try {
+      await waitForPendingLogout();
       const res = await signIn('credentials', {
         email,
         password,

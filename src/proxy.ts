@@ -11,11 +11,14 @@ export default auth((req) => {
     req.nextUrl.pathname.startsWith('/login') ||
     req.nextUrl.pathname.startsWith('/register');
 
+  const isLogoutRedirect =
+    req.nextUrl.pathname === '/login' && req.nextUrl.searchParams.get('logout') === '1';
+
   if (isOnDashboard && !isLoggedIn) {
     return NextResponse.redirect(new URL('/login', req.nextUrl));
   }
 
-  if (isAuthPage && isLoggedIn) {
+  if (isAuthPage && isLoggedIn && !isLogoutRedirect) {
     return NextResponse.redirect(new URL('/dashboard', req.nextUrl));
   }
 

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
+import { waitForPendingLogout } from '@/lib/client-logout';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import {
   consumeGoogleRedirectToken,
@@ -31,6 +32,7 @@ export default function GoogleSignInButton({
   const redirectCheckedRef = useRef(false);
 
   const exchangeTokenForSession = async (idToken: string) => {
+    await waitForPendingLogout();
     const res = await signIn('firebase', {
       idToken,
       redirect: false,
@@ -40,10 +42,10 @@ export default function GoogleSignInButton({
       throw new Error('Could not verify your Google account. Please try again.');
     }
     router.replace(callbackUrl);
-    router.refresh();
   };
 
   useEffect(() => {
+    router.prefetch(callbackUrl);
     // Detect browser environment only after mount so SSR and initial client HTML match.
     setIsMobile(isMobileBrowser());
     setInAppBrowser(isInAppBrowser());
