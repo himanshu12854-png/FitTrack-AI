@@ -87,7 +87,15 @@ export default function GoogleSignInButton({
     if (!isFirebaseClientConfigured()) return;
 
     const unsubscribe = subscribeFirebaseAuthState(async (user) => {
-      if (!user || exchangingRef.current || !isGoogleRedirectPending()) {
+      const redirectPending = isGoogleRedirectPending();
+      if (redirectPending) {
+        console.log('[auth] onAuthStateChanged fired after Google redirect:', {
+          hasUser: Boolean(user),
+          uid: user?.uid ?? null,
+          alreadyExchanging: exchangingRef.current,
+        });
+      }
+      if (!user || exchangingRef.current || !redirectPending) {
         return;
       }
       try {

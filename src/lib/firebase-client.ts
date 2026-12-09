@@ -137,11 +137,27 @@ export async function signInWithGoogle(_options?: { isMobile?: boolean }): Promi
   }
 }
 
+const REDIRECT_RESULT_TIMEOUT_MS = 10_000;
+
 export async function consumeGoogleRedirectToken(): Promise<string | null> {
   if (!isFirebaseClientConfigured()) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const auth = getFirebaseAuth();
-    const result = await getRedirectResult(auth);
+    const result = await Promise.race([
+      getRedirectResult(auth),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `getRedirectResult timed out after ${REDIRECT_RESULT_TIMEOUT_MS}ms (Firebase auth iframe may be blocked).`
+              )
+            ),
+          REDIRECT_RESULT_TIMEOUT_MS
+        );
+      }),
+    ]);
     if (!result?.user) return null;
     markGoogleRedirectPending(false);
     return await result.user.getIdToken();
@@ -149,6 +165,8 @@ export async function consumeGoogleRedirectToken(): Promise<string | null> {
     markGoogleRedirectPending(false);
     logFirebaseAuthError('getRedirectResult failed', error);
     throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
