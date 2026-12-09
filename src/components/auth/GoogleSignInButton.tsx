@@ -1,21 +1,53 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Script from 'next/script';
 import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
+import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { waitForPendingLogout } from '@/lib/client-logout';
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import {
-  consumeGoogleRedirectToken,
+  getFirebaseAuth,
   getFriendlyFirebaseError,
-  GOOGLE_REDIRECT_PENDING_KEY,
   isFirebaseClientConfigured,
-  isGoogleRedirectPending,
   isInAppBrowser,
-  isMobileBrowser,
-  signInWithGoogle,
-  subscribeFirebaseAuthState,
 } from '@/lib/firebase-client';
+
+interface GoogleCredentialResponse {
+  credential?: string;
+  select_by?: string;
+}
+
+interface GoogleIdInitializeConfig {
+  client_id: string;
+  callback: (response: GoogleCredentialResponse) => void;
+  use_fedcm_for_prompt?: boolean;
+}
+
+interface GoogleButtonConfiguration {
+  type?: 'standard' | 'icon';
+  theme?: 'outline' | 'filled_blue' | 'filled_black';
+  size?: 'large' | 'medium' | 'small';
+  text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+  shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+  logo_alignment?: 'left' | 'center';
+  width?: number | string;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: GoogleIdInitializeConfig) => void;
+          renderButton: (parent: HTMLElement, options: GoogleButtonConfiguration) => void;
+          cancel?: () => void;
+        };
+      };
+    };
+  }
+}
 
 interface GoogleSignInButtonProps {
   onError?: (message: string) => void;
@@ -28,83 +60,95 @@ export default function GoogleSignInButton({
 }: GoogleSignInButtonProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
-  const [checkingRedirect, setCheckingRedirect] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
+  const [scriptLoaded, setScriptLoaded] = useState(false);
   const [inAppBrowser, setInAppBrowser] = useState(false);
-  const redirectCheckedRef = useRef(false);
+  const buttonContainerRef = useRef<HTMLDivElement | null>(null);
   const exchangingRef = useRef(false);
 
-  const exchangeTokenForSession = async (idToken: string) => {
-    if (exchangingRef.current) return;
-    exchangingRef.current = true;
-    const SESSION_EXCHANGE_TIMEOUT_MS = 15_000;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await waitForPendingLogout();
-      const res = await Promise.race([
-        signIn('firebase', {
-          idToken,
-          redirect: false,
-          callbackUrl,
-        }),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('Sign-in verification timed out. Please try again.')),
-            SESSION_EXCHANGE_TIMEOUT_MS
-          );
-        }),
-      ]);
-      if (res?.error) {
-        console.error('[auth] NextAuth firebase signIn returned error:', res.error);
-        throw new Error('Could not verify your Google account. Please try again.');
-      }
-      if (typeof window !== 'undefined') {
-        try {
-          window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
-        } catch {
-          // Ignore storage errors
+  const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || '';
+
+  const exchangeTokenForSession = useCallback(
+    async (idToken: string) => {
+      if (exchangingRef.current) return;
+      exchangingRef.current = true;
+      const SESSION_EXCHANGE_TIMEOUT_MS = 15_000;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await waitForPendingLogout();
+        const res = await Promise.race([
+          signIn('firebase', {
+            idToken,
+            redirect: false,
+            callbackUrl,
+          }),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('Sign-in verification timed out. Please try again.')),
+              SESSION_EXCHANGE_TIMEOUT_MS
+            );
+          }),
+        ]);
+        if (res?.error) {
+          console.error('[auth] NextAuth firebase signIn failed:', {
+            code: res.error,
+            message: 'NextAuth firebase provider rejected the ID token.',
+          });
+          throw new Error('Could not verify your Google account. Please try again.');
         }
-      }
-      router.replace(callbackUrl);
-      router.refresh();
-    } catch (err) {
-      exchangingRef.current = false;
-      console.error('[auth] Firebase session exchange failed:', {
-        message: err instanceof Error ? err.message : String(err),
-      });
-      throw err;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  };
-
-  useEffect(() => {
-    router.prefetch(callbackUrl);
-    // Detect browser environment only after mount so SSR and initial client HTML match.
-    setIsMobile(isMobileBrowser());
-    setInAppBrowser(isInAppBrowser());
-
-    if (!isFirebaseClientConfigured()) return;
-
-    const unsubscribe = subscribeFirebaseAuthState(async (user) => {
-      const redirectPending = isGoogleRedirectPending();
-      if (redirectPending) {
-        console.log('[auth] onAuthStateChanged fired after Google redirect:', {
-          hasUser: Boolean(user),
-          uid: user?.uid ?? null,
-          alreadyExchanging: exchangingRef.current,
+        router.replace(callbackUrl);
+        router.refresh();
+      } catch (err) {
+        exchangingRef.current = false;
+        const authErr = err as { code?: string; message?: string } | null;
+        console.error('[auth] Firebase session exchange failed:', {
+          code: authErr?.code ?? 'unknown',
+          message: authErr?.message ?? String(err),
         });
+        throw err;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      if (!user || exchangingRef.current || !redirectPending) {
+    },
+    [callbackUrl, router]
+  );
+
+  const handleCredentialResponse = useCallback(
+    async (response: GoogleCredentialResponse) => {
+      if (inAppBrowser) {
+        onError?.(
+          'Google Sign-In is blocked inside in-app browsers (WhatsApp, Instagram, Facebook). Please open this page in Chrome or Safari.'
+        );
         return;
       }
+
+      if (!isFirebaseClientConfigured()) {
+        const errMsg = 'Google Sign-In is not configured yet. Add Firebase environment variables first.';
+        console.error('[auth] Google sign-in config error:', {
+          code: 'auth/configuration-missing',
+          message: errMsg,
+        });
+        onError?.(errMsg);
+        return;
+      }
+
+      if (!response?.credential) {
+        console.error('[auth] Google Identity Services returned no credential:', {
+          code: 'auth/missing-credential',
+          message: 'No Google ID credential was returned.',
+        });
+        onError?.('Google did not return a valid credential. Please try again.');
+        return;
+      }
+
       try {
         setLoading(true);
-        const token = await user.getIdToken();
-        await exchangeTokenForSession(token);
+        const cred = GoogleAuthProvider.credential(response.credential);
+        const result = await signInWithCredential(getFirebaseAuth(), cred);
+        const idToken = await result.user.getIdToken();
+        await exchangeTokenForSession(idToken);
       } catch (err) {
         const fbErr = err as { code?: string; message?: string } | null;
-        console.error('[auth] onAuthStateChanged session sync failed:', {
+        console.error('[auth] Google sign-in error:', {
           code: fbErr?.code ?? 'unknown',
           message: fbErr?.message ?? String(err),
         });
@@ -112,73 +156,77 @@ export default function GoogleSignInButton({
       } finally {
         setLoading(false);
       }
+    },
+    [exchangeTokenForSession, inAppBrowser, onError]
+  );
+
+  const renderGoogleButton = useCallback(() => {
+    const gsi = window.google?.accounts?.id;
+    const container = buttonContainerRef.current;
+    if (!gsi || !container || !googleClientId || inAppBrowser) {
+      return;
+    }
+
+    gsi.initialize({
+      client_id: googleClientId,
+      callback: handleCredentialResponse,
+      use_fedcm_for_prompt: true,
     });
 
-    if (!redirectCheckedRef.current) {
-      redirectCheckedRef.current = true;
-      setCheckingRedirect(true);
+    container.innerHTML = '';
+    const containerWidth = container.offsetWidth || 360;
+    gsi.renderButton(container, {
+      type: 'standard',
+      theme: 'outline',
+      size: 'large',
+      text: 'continue_with',
+      width: containerWidth,
+    });
+  }, [googleClientId, handleCredentialResponse, inAppBrowser]);
 
-      consumeGoogleRedirectToken()
-        .then(async (token) => {
-          if (!token) return;
-          setLoading(true);
-          await exchangeTokenForSession(token);
-        })
-        .catch((err) => {
-          const fbErr = err as { code?: string; message?: string } | null;
-          console.error('[auth] Google redirect sign-in failed:', {
-            code: fbErr?.code ?? 'unknown',
-            message: fbErr?.message ?? String(err),
-          });
-          onError?.(getFriendlyFirebaseError(err));
-        })
-        .finally(() => {
-          setCheckingRedirect(false);
-          if (!exchangingRef.current) {
-            setLoading(false);
-          }
-        });
+  useEffect(() => {
+    router.prefetch(callbackUrl);
+    // Detect browser environment only after mount so SSR and initial client HTML match.
+    setInAppBrowser(isInAppBrowser());
+  }, [callbackUrl, router]);
+
+  useEffect(() => {
+    if (window.google?.accounts?.id) {
+      setScriptLoaded(true);
     }
-
-    return () => unsubscribe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleGoogleSignIn = async () => {
-    if (inAppBrowser) {
-      onError?.(
-        'Google Sign-In is blocked inside in-app browsers (WhatsApp, Instagram, Facebook). Please open this page in Chrome or Safari.'
-      );
-      return;
-    }
+  useEffect(() => {
+    if (!scriptLoaded || inAppBrowser || !googleClientId) return;
+    renderGoogleButton();
 
-    if (!isFirebaseClientConfigured()) {
-      onError?.('Google Sign-In is not configured yet. Add Firebase environment variables first.');
-      return;
-    }
+    const container = buttonContainerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
 
-    try {
-      setLoading(true);
-      const idToken = await signInWithGoogle({ isMobile });
-      if (idToken) {
-        await exchangeTokenForSession(idToken);
-      }
-    } catch (err) {
-      const fbErr = err as { code?: string; message?: string } | null;
-      console.error('[auth] Google sign-in error:', {
-        code: fbErr?.code ?? 'unknown',
-        message: fbErr?.message ?? String(err),
-      });
-      onError?.(getFriendlyFirebaseError(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const isBusy = loading || checkingRedirect;
+    const observer = new ResizeObserver(() => {
+      renderGoogleButton();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [googleClientId, inAppBrowser, renderGoogleButton, scriptLoaded]);
 
   return (
     <div className="space-y-2.5">
+      {!inAppBrowser && googleClientId && (
+        <Script
+          src="https://accounts.google.com/gsi/client"
+          strategy="afterInteractive"
+          onLoad={() => setScriptLoaded(true)}
+          onError={() => {
+            console.error('[auth] Failed to load Google Identity Services script:', {
+              code: 'auth/gsi-script-load-failed',
+              message: 'Could not load https://accounts.google.com/gsi/client.',
+            });
+            onError?.('Unable to load Google Sign-In. Please check your connection and try again.');
+          }}
+        />
+      )}
+
       {inAppBrowser && (
         <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg flex items-start gap-2">
           <ExternalLink className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -190,36 +238,21 @@ export default function GoogleSignInButton({
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={handleGoogleSignIn}
-        disabled={isBusy || inAppBrowser}
-        className="min-h-[44px] w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-sm font-semibold transition shadow-xs disabled:opacity-50 flex items-center justify-center gap-2.5"
-      >
-        {isBusy ? (
+      {!googleClientId && !inAppBrowser && (
+        <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded-lg">
+          Google Sign-In is not configured yet. Set <code>NEXT_PUBLIC_GOOGLE_CLIENT_ID</code>.
+        </div>
+      )}
+
+      {loading ? (
+        <div className="min-h-[44px] w-full py-2.5 px-4 bg-white text-slate-700 border border-slate-200 rounded-xl text-sm font-semibold flex items-center justify-center gap-2.5">
           <RefreshCw className="w-4 h-4 animate-spin text-slate-500" />
-        ) : (
-          <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#4285F4"
-              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-            />
-          </svg>
-        )}
-        <span>{isBusy ? 'Completing Google sign-in...' : 'Continue with Google'}</span>
-      </button>
+          <span>Completing Google sign-in...</span>
+        </div>
+      ) : (
+        !inAppBrowser &&
+        googleClientId && <div ref={buttonContainerRef} className="w-full min-h-[44px]" />
+      )}
     </div>
   );
 }

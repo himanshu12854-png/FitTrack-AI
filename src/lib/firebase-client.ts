@@ -2,10 +2,10 @@
 
 import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import {
+  initializeAuth,
   getAuth,
-  GoogleAuthProvider,
-  signInWithRedirect,
-  getRedirectResult,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
   onAuthStateChanged,
   signOut as firebaseSignOut,
   type Auth,
@@ -23,7 +23,7 @@ const firebaseConfig = {
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
 
-export const GOOGLE_REDIRECT_PENDING_KEY = 'fittrack_google_redirect_pending';
+let cachedAuth: Auth | null = null;
 
 export function isFirebaseClientConfigured(): boolean {
   return Boolean(
@@ -42,15 +42,19 @@ function getFirebaseApp(): FirebaseApp {
 }
 
 export function getFirebaseAuth(): Auth {
-  return getAuth(getFirebaseApp());
-}
-
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-export function isMobileBrowser(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  if (cachedAuth) {
+    return cachedAuth;
+  }
+  const app = getFirebaseApp();
+  try {
+    // Do not pass popupRedirectResolver so Firebase never loads /__/auth/iframe.
+    cachedAuth = initializeAuth(app, {
+      persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+    });
+  } catch {
+    cachedAuth = getAuth(app);
+  }
+  return cachedAuth;
 }
 
 export function isInAppBrowser(): boolean {
@@ -63,15 +67,6 @@ export function isInAppBrowser(): boolean {
 export function getFriendlyFirebaseError(error: unknown): string {
   const code = (error as { code?: string } | null)?.code || '';
   switch (code) {
-    case 'auth/popup-closed-by-user':
-    case 'auth/cancelled-popup-request':
-      return 'Google sign-in popup was closed before finishing. Please try again.';
-    case 'auth/popup-blocked':
-      return 'Pop-up was blocked by your browser. Redirecting to Google sign-in...';
-    case 'auth/redirect-cancelled-by-user':
-      return 'Google sign-in was cancelled. Please try again.';
-    case 'auth/redirect-operation-pending':
-      return 'A Google sign-in is already in progress. Please wait a moment.';
     case 'auth/unauthorized-domain':
       return 'This domain is not authorized for Google Sign-In. Add it in Firebase Console → Authentication → Settings → Authorized domains.';
     case 'auth/network-request-failed':
@@ -80,93 +75,13 @@ export function getFriendlyFirebaseError(error: unknown): string {
       return 'An account already exists with this email using a different sign-in method.';
     case 'auth/user-disabled':
       return 'This account has been disabled. Please contact support.';
+    case 'auth/invalid-credential':
+      return 'Google sign-in credential was rejected. Please try again.';
     case 'auth/operation-not-allowed':
     case 'auth/configuration-not-found':
       return 'Google Sign-In is not enabled in Firebase Console yet. Enable Authentication → Sign-in method → Google and verify your NEXT_PUBLIC_FIREBASE_* keys.';
     default:
       return error instanceof Error ? error.message : 'Unable to sign in with Google right now.';
-  }
-}
-
-function logFirebaseAuthError(context: string, error: unknown): void {
-  const err = error as { code?: string; message?: string } | null;
-  console.error(`[firebase-auth] ${context}:`, {
-    code: err?.code ?? 'unknown',
-    message: err?.message ?? String(error),
-  });
-}
-
-function markGoogleRedirectPending(pending: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (pending) {
-      window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
-    } else {
-      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
-    }
-  } catch {
-    // Ignore storage errors in restricted contexts
-  }
-}
-
-export function isGoogleRedirectPending(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Signs in with Google using signInWithRedirect on all devices (desktop and mobile)
- * so auth completes via same-origin redirect without popup/COOP issues.
- * Sets the pending flag before redirecting so session exchange runs on return.
- */
-export async function signInWithGoogle(_options?: { isMobile?: boolean }): Promise<string | null> {
-  const auth = getFirebaseAuth();
-
-  try {
-    markGoogleRedirectPending(true);
-    await signInWithRedirect(auth, googleProvider);
-    return null;
-  } catch (error: unknown) {
-    markGoogleRedirectPending(false);
-    logFirebaseAuthError('signInWithRedirect failed', error);
-    throw error;
-  }
-}
-
-const REDIRECT_RESULT_TIMEOUT_MS = 10_000;
-
-export async function consumeGoogleRedirectToken(): Promise<string | null> {
-  if (!isFirebaseClientConfigured()) return null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const auth = getFirebaseAuth();
-    const result = await Promise.race([
-      getRedirectResult(auth),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
-            reject(
-              new Error(
-                `getRedirectResult timed out after ${REDIRECT_RESULT_TIMEOUT_MS}ms (Firebase auth iframe may be blocked).`
-              )
-            ),
-          REDIRECT_RESULT_TIMEOUT_MS
-        );
-      }),
-    ]);
-    if (!result?.user) return null;
-    markGoogleRedirectPending(false);
-    return await result.user.getIdToken();
-  } catch (error: unknown) {
-    markGoogleRedirectPending(false);
-    logFirebaseAuthError('getRedirectResult failed', error);
-    throw error;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
