@@ -70,13 +70,28 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       async authorize(credentials) {
         const idToken = credentials?.idToken;
         if (!idToken || typeof idToken !== 'string') {
+          console.error('[auth] Firebase authorize failed: missing idToken');
           return null;
         }
+        const EXCHANGE_TIMEOUT_MS = 15_000;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          return await authenticateWithFirebaseToken(idToken);
+          return await Promise.race([
+            authenticateWithFirebaseToken(idToken),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`Firebase session exchange timed out after ${EXCHANGE_TIMEOUT_MS}ms`)),
+                EXCHANGE_TIMEOUT_MS
+              );
+            }),
+          ]);
         } catch (err) {
-          console.error('[auth] Firebase token verification failed:', err);
+          console.error('[auth] Firebase token verification/session exchange failed:', {
+            message: err instanceof Error ? err.message : String(err),
+          });
           return null;
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       },
     }),

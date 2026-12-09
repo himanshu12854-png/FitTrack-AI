@@ -4,7 +4,6 @@ import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
-  signInWithPopup,
   signInWithRedirect,
   getRedirectResult,
   onAuthStateChanged,
@@ -120,44 +119,20 @@ export function isGoogleRedirectPending(): boolean {
 }
 
 /**
- * Signs in with Google using signInWithPopup on desktop and falling back to
- * signInWithRedirect on mobile or when popups are blocked.
- * Returns the Firebase ID token when popup succeeds, or null if a redirect started.
+ * Signs in with Google using signInWithRedirect on all devices (desktop and mobile)
+ * so auth completes via same-origin redirect without popup/COOP issues.
+ * Sets the pending flag before redirecting so session exchange runs on return.
  */
-export async function signInWithGoogle(options?: { isMobile?: boolean }): Promise<string | null> {
+export async function signInWithGoogle(_options?: { isMobile?: boolean }): Promise<string | null> {
   const auth = getFirebaseAuth();
-  const mobile = options?.isMobile ?? isMobileBrowser();
-
-  if (mobile) {
-    try {
-      markGoogleRedirectPending(true);
-      await signInWithRedirect(auth, googleProvider);
-      return null;
-    } catch (error: unknown) {
-      markGoogleRedirectPending(false);
-      logFirebaseAuthError('signInWithRedirect failed', error);
-      throw error;
-    }
-  }
 
   try {
-    const credential = await signInWithPopup(auth, googleProvider);
-    markGoogleRedirectPending(false);
-    return await credential.user.getIdToken();
+    markGoogleRedirectPending(true);
+    await signInWithRedirect(auth, googleProvider);
+    return null;
   } catch (error: unknown) {
-    logFirebaseAuthError('signInWithPopup failed', error);
-    const code = (error as { code?: string } | null)?.code;
-    if (code === 'auth/popup-blocked') {
-      try {
-        markGoogleRedirectPending(true);
-        await signInWithRedirect(auth, googleProvider);
-        return null;
-      } catch (redirectError: unknown) {
-        markGoogleRedirectPending(false);
-        logFirebaseAuthError('signInWithRedirect fallback failed', redirectError);
-        throw redirectError;
-      }
-    }
+    markGoogleRedirectPending(false);
+    logFirebaseAuthError('signInWithRedirect failed', error);
     throw error;
   }
 }

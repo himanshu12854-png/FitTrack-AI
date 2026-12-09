@@ -37,14 +37,25 @@ export default function GoogleSignInButton({
   const exchangeTokenForSession = async (idToken: string) => {
     if (exchangingRef.current) return;
     exchangingRef.current = true;
+    const SESSION_EXCHANGE_TIMEOUT_MS = 15_000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await waitForPendingLogout();
-      const res = await signIn('firebase', {
-        idToken,
-        redirect: false,
-        callbackUrl,
-      });
+      const res = await Promise.race([
+        signIn('firebase', {
+          idToken,
+          redirect: false,
+          callbackUrl,
+        }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('Sign-in verification timed out. Please try again.')),
+            SESSION_EXCHANGE_TIMEOUT_MS
+          );
+        }),
+      ]);
       if (res?.error) {
+        console.error('[auth] NextAuth firebase signIn returned error:', res.error);
         throw new Error('Could not verify your Google account. Please try again.');
       }
       if (typeof window !== 'undefined') {
@@ -58,7 +69,12 @@ export default function GoogleSignInButton({
       router.refresh();
     } catch (err) {
       exchangingRef.current = false;
+      console.error('[auth] Firebase session exchange failed:', {
+        message: err instanceof Error ? err.message : String(err),
+      });
       throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   };
 
@@ -110,7 +126,9 @@ export default function GoogleSignInButton({
         })
         .finally(() => {
           setCheckingRedirect(false);
-          setLoading(false);
+          if (!exchangingRef.current) {
+            setLoading(false);
+          }
         });
     }
 

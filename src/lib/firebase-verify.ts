@@ -13,7 +13,29 @@ const FIREBASE_JWKS_URL = new URL(
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'
 );
 
-const firebaseJWKS = createRemoteJWKSet(FIREBASE_JWKS_URL);
+const firebaseJWKS = createRemoteJWKSet(FIREBASE_JWKS_URL, {
+  timeoutDuration: 10_000,
+});
+
+const TOKEN_VERIFY_TIMEOUT_MS = 10_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms.`));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 function getFirebaseProjectId(): string {
   const projectId =
@@ -36,11 +58,24 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
   }
 
   const projectId = getFirebaseProjectId();
-  const { payload } = await jwtVerify(idToken, firebaseJWKS, {
-    issuer: `https://securetoken.google.com/${projectId}`,
-    audience: projectId,
-    algorithms: ['RS256'],
-  });
+  let payload: Awaited<ReturnType<typeof jwtVerify>>['payload'];
+  try {
+    ({ payload } = await withTimeout(
+      jwtVerify(idToken, firebaseJWKS, {
+        issuer: `https://securetoken.google.com/${projectId}`,
+        audience: projectId,
+        algorithms: ['RS256'],
+      }),
+      TOKEN_VERIFY_TIMEOUT_MS,
+      'Firebase ID token verification'
+    ));
+  } catch (err) {
+    console.error('[firebase-verify] Token verification failed:', {
+      projectId,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
+  }
 
   const uid = typeof payload.sub === 'string' && payload.sub.trim() ? payload.sub.trim() : null;
   if (!uid) {
