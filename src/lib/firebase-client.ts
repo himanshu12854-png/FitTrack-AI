@@ -15,9 +15,9 @@ import {
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  // Hardcoded to the Firebase Hosting authDomain so stale deployment env vars
-  // (e.g. old Netlify/Vercel domains) cannot cause redirect_uri_mismatch.
-  authDomain: 'fittrack-ai-1d96c.firebaseapp.com',
+  // Hardcoded to the Vercel domain so /__/auth/* is served same-origin via
+  // vercel.json rewrites and stale env vars cannot cause redirect_uri_mismatch.
+  authDomain: 'fit-track-ai-weld.vercel.app',
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
