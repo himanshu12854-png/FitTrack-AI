@@ -1,6 +1,6 @@
 import { Metadata } from 'next';
 
-export const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://fittrack-ai.vercel.app';
+export const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://fit-track-ai-weld.vercel.app';
 export const SITE_NAME = 'FitTrack AI';
 export const DEFAULT_DESCRIPTION =
   'FitTrack AI is an intelligent calorie, diet, and gym progress tracking platform powered by AI. Track nutrition macros, design custom workout splits, and reach your fitness potential.';

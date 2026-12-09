@@ -15,12 +15,16 @@ import {
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  // Hardcoded to the Firebase Hosting authDomain so stale deployment env vars
+  // (e.g. old Netlify/Vercel domains) cannot cause redirect_uri_mismatch.
+  authDomain: 'fittrack-ai-1d96c.firebaseapp.com',
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
 };
+
+export const GOOGLE_REDIRECT_PENDING_KEY = 'fittrack_google_redirect_pending';
 
 export function isFirebaseClientConfigured(): boolean {
   return Boolean(
@@ -85,6 +89,36 @@ export function getFriendlyFirebaseError(error: unknown): string {
   }
 }
 
+function logFirebaseAuthError(context: string, error: unknown): void {
+  const err = error as { code?: string; message?: string } | null;
+  console.error(`[firebase-auth] ${context}:`, {
+    code: err?.code ?? 'unknown',
+    message: err?.message ?? String(error),
+  });
+}
+
+function markGoogleRedirectPending(pending: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (pending) {
+      window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+    } else {
+      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts
+  }
+}
+
+export function isGoogleRedirectPending(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Signs in with Google using signInWithPopup on desktop and falling back to
  * signInWithRedirect on mobile or when popups are blocked.
@@ -95,18 +129,34 @@ export async function signInWithGoogle(options?: { isMobile?: boolean }): Promis
   const mobile = options?.isMobile ?? isMobileBrowser();
 
   if (mobile) {
-    await signInWithRedirect(auth, googleProvider);
-    return null;
+    try {
+      markGoogleRedirectPending(true);
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    } catch (error: unknown) {
+      markGoogleRedirectPending(false);
+      logFirebaseAuthError('signInWithRedirect failed', error);
+      throw error;
+    }
   }
 
   try {
     const credential = await signInWithPopup(auth, googleProvider);
+    markGoogleRedirectPending(false);
     return await credential.user.getIdToken();
   } catch (error: unknown) {
+    logFirebaseAuthError('signInWithPopup failed', error);
     const code = (error as { code?: string } | null)?.code;
-    if (code === 'auth/popup-blocked' || (mobile && code === 'auth/popup-closed-by-user')) {
-      await signInWithRedirect(auth, googleProvider);
-      return null;
+    if (code === 'auth/popup-blocked') {
+      try {
+        markGoogleRedirectPending(true);
+        await signInWithRedirect(auth, googleProvider);
+        return null;
+      } catch (redirectError: unknown) {
+        markGoogleRedirectPending(false);
+        logFirebaseAuthError('signInWithRedirect fallback failed', redirectError);
+        throw redirectError;
+      }
     }
     throw error;
   }
@@ -114,10 +164,17 @@ export async function signInWithGoogle(options?: { isMobile?: boolean }): Promis
 
 export async function consumeGoogleRedirectToken(): Promise<string | null> {
   if (!isFirebaseClientConfigured()) return null;
-  const auth = getFirebaseAuth();
-  const result = await getRedirectResult(auth);
-  if (!result?.user) return null;
-  return await result.user.getIdToken();
+  try {
+    const auth = getFirebaseAuth();
+    const result = await getRedirectResult(auth);
+    if (!result?.user) return null;
+    markGoogleRedirectPending(false);
+    return await result.user.getIdToken();
+  } catch (error: unknown) {
+    markGoogleRedirectPending(false);
+    logFirebaseAuthError('getRedirectResult failed', error);
+    throw error;
+  }
 }
 
 export function subscribeFirebaseAuthState(

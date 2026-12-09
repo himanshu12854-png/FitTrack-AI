@@ -8,7 +8,9 @@ import { ExternalLink, RefreshCw } from 'lucide-react';
 import {
   consumeGoogleRedirectToken,
   getFriendlyFirebaseError,
+  GOOGLE_REDIRECT_PENDING_KEY,
   isFirebaseClientConfigured,
+  isGoogleRedirectPending,
   isInAppBrowser,
   isMobileBrowser,
   signInWithGoogle,
@@ -30,18 +32,34 @@ export default function GoogleSignInButton({
   const [isMobile, setIsMobile] = useState(false);
   const [inAppBrowser, setInAppBrowser] = useState(false);
   const redirectCheckedRef = useRef(false);
+  const exchangingRef = useRef(false);
 
   const exchangeTokenForSession = async (idToken: string) => {
-    await waitForPendingLogout();
-    const res = await signIn('firebase', {
-      idToken,
-      redirect: false,
-      callbackUrl,
-    });
-    if (res?.error) {
-      throw new Error('Could not verify your Google account. Please try again.');
+    if (exchangingRef.current) return;
+    exchangingRef.current = true;
+    try {
+      await waitForPendingLogout();
+      const res = await signIn('firebase', {
+        idToken,
+        redirect: false,
+        callbackUrl,
+      });
+      if (res?.error) {
+        throw new Error('Could not verify your Google account. Please try again.');
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+        } catch {
+          // Ignore storage errors
+        }
+      }
+      router.replace(callbackUrl);
+      router.refresh();
+    } catch (err) {
+      exchangingRef.current = false;
+      throw err;
     }
-    router.replace(callbackUrl);
   };
 
   useEffect(() => {
@@ -52,8 +70,24 @@ export default function GoogleSignInButton({
 
     if (!isFirebaseClientConfigured()) return;
 
-    const unsubscribe = subscribeFirebaseAuthState(() => {
-      // Keeps Firebase client auth state listener active for session sync
+    const unsubscribe = subscribeFirebaseAuthState(async (user) => {
+      if (!user || exchangingRef.current || !isGoogleRedirectPending()) {
+        return;
+      }
+      try {
+        setLoading(true);
+        const token = await user.getIdToken();
+        await exchangeTokenForSession(token);
+      } catch (err) {
+        const fbErr = err as { code?: string; message?: string } | null;
+        console.error('[auth] onAuthStateChanged session sync failed:', {
+          code: fbErr?.code ?? 'unknown',
+          message: fbErr?.message ?? String(err),
+        });
+        onError?.(getFriendlyFirebaseError(err));
+      } finally {
+        setLoading(false);
+      }
     });
 
     if (!redirectCheckedRef.current) {
@@ -67,6 +101,11 @@ export default function GoogleSignInButton({
           await exchangeTokenForSession(token);
         })
         .catch((err) => {
+          const fbErr = err as { code?: string; message?: string } | null;
+          console.error('[auth] Google redirect sign-in failed:', {
+            code: fbErr?.code ?? 'unknown',
+            message: fbErr?.message ?? String(err),
+          });
           onError?.(getFriendlyFirebaseError(err));
         })
         .finally(() => {
@@ -99,6 +138,11 @@ export default function GoogleSignInButton({
         await exchangeTokenForSession(idToken);
       }
     } catch (err) {
+      const fbErr = err as { code?: string; message?: string } | null;
+      console.error('[auth] Google sign-in error:', {
+        code: fbErr?.code ?? 'unknown',
+        message: fbErr?.message ?? String(err),
+      });
       onError?.(getFriendlyFirebaseError(err));
     } finally {
       setLoading(false);

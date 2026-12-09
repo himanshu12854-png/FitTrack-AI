@@ -114,7 +114,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
    - `AUTH_SECRET` (generate via `openssl rand -base64 32`)
    - `NEXTAUTH_SECRET` (same as `AUTH_SECRET`)
    - `GEMINI_API_KEY`
-   - `NEXT_PUBLIC_APP_URL` (set to your production domain, e.g., `https://fittrack-ai.vercel.app`)
+   - `NEXT_PUBLIC_APP_URL` (set to your production domain, e.g., `https://fit-track-ai-weld.vercel.app`)
 4. In MongoDB Atlas **Network Access**, ensure IP `0.0.0.0/0` is permitted for Vercel serverless connections.
 5. Deploy! Vercel will build the Next.js App Router project and publish production edges.
 
