@@ -1,8 +1,0 @@
-# /__/firebase/init.json is served as a static file from public/__ (the
-# firebaseapp.com target 404s because this project has no Firebase Hosting
-# deployment, and init.json is a Hosting-generated resource).
-[[redirects]]
-  from = "/__/auth/*"
-  to = "https://fittrack-ai-1d96c.firebaseapp.com/__/auth/:splat"
-  status = 200
-  force = true
