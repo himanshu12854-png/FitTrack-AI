@@ -64,6 +64,13 @@ export default function GoogleSignInButton({
   const [inAppBrowser, setInAppBrowser] = useState(false);
   const buttonContainerRef = useRef<HTMLDivElement | null>(null);
   const exchangingRef = useRef(false);
+  const onErrorRef = useRef(onError);
+  const initializedRef = useRef(false);
+  const lastRenderedWidthRef = useRef(0);
+
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   const googleClientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || '';
 
@@ -115,7 +122,7 @@ export default function GoogleSignInButton({
   const handleCredentialResponse = useCallback(
     async (response: GoogleCredentialResponse) => {
       if (inAppBrowser) {
-        onError?.(
+        onErrorRef.current?.(
           'Google Sign-In is blocked inside in-app browsers (WhatsApp, Instagram, Facebook). Please open this page in Chrome or Safari.'
         );
         return;
@@ -127,7 +134,7 @@ export default function GoogleSignInButton({
           code: 'auth/configuration-missing',
           message: errMsg,
         });
-        onError?.(errMsg);
+        onErrorRef.current?.(errMsg);
         return;
       }
 
@@ -136,7 +143,7 @@ export default function GoogleSignInButton({
           code: 'auth/missing-credential',
           message: 'No Google ID credential was returned.',
         });
-        onError?.('Google did not return a valid credential. Please try again.');
+        onErrorRef.current?.('Google did not return a valid credential. Please try again.');
         return;
       }
 
@@ -152,29 +159,37 @@ export default function GoogleSignInButton({
           code: fbErr?.code ?? 'unknown',
           message: fbErr?.message ?? String(err),
         });
-        onError?.(getFriendlyFirebaseError(err));
+        onErrorRef.current?.(getFriendlyFirebaseError(err));
       } finally {
         setLoading(false);
       }
     },
-    [exchangeTokenForSession, inAppBrowser, onError]
+    [exchangeTokenForSession, inAppBrowser]
   );
 
-  const renderGoogleButton = useCallback(() => {
+  const renderGoogleButton = useCallback((force = false) => {
     const gsi = window.google?.accounts?.id;
     const container = buttonContainerRef.current;
     if (!gsi || !container || !googleClientId || inAppBrowser) {
       return;
     }
 
-    gsi.initialize({
-      client_id: googleClientId,
-      callback: handleCredentialResponse,
-      use_fedcm_for_prompt: true,
-    });
-
-    container.innerHTML = '';
     const containerWidth = container.offsetWidth || 360;
+    if (!force && Math.abs(containerWidth - lastRenderedWidthRef.current) < 4) {
+      return;
+    }
+
+    if (!initializedRef.current) {
+      gsi.initialize({
+        client_id: googleClientId,
+        callback: handleCredentialResponse,
+        use_fedcm_for_prompt: true,
+      });
+      initializedRef.current = true;
+    }
+
+    lastRenderedWidthRef.current = containerWidth;
+    container.innerHTML = '';
     gsi.renderButton(container, {
       type: 'standard',
       theme: 'outline',
@@ -185,10 +200,9 @@ export default function GoogleSignInButton({
   }, [googleClientId, handleCredentialResponse, inAppBrowser]);
 
   useEffect(() => {
-    router.prefetch(callbackUrl);
     // Detect browser environment only after mount so SSR and initial client HTML match.
     setInAppBrowser(isInAppBrowser());
-  }, [callbackUrl, router]);
+  }, []);
 
   useEffect(() => {
     if (window.google?.accounts?.id) {
@@ -198,13 +212,13 @@ export default function GoogleSignInButton({
 
   useEffect(() => {
     if (!scriptLoaded || inAppBrowser || !googleClientId) return;
-    renderGoogleButton();
+    renderGoogleButton(true);
 
     const container = buttonContainerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
 
     const observer = new ResizeObserver(() => {
-      renderGoogleButton();
+      renderGoogleButton(false);
     });
     observer.observe(container);
     return () => observer.disconnect();

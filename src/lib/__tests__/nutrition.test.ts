@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import {
   calculateDailyDietTotals,
   calculateNetDailyCalories,
+  calculateServingMultiplier,
   calculateWorkoutCaloriesBurned,
+  computeScaledNutrition,
   convertNutrientUnit,
   formatDateInTimezone,
+  formatLoggedServingSize,
+  parseServingWeightGrams,
 } from '../nutrition.ts';
 
 describe('nutrition calculations (server-side)', () => {
@@ -93,5 +97,50 @@ describe('nutrition calculations (server-side)', () => {
     const utcLateNight = new Date('2026-11-27T20:00:00.000Z');
     assert.equal(formatDateInTimezone(utcLateNight, 'UTC'), '2026-11-27');
     assert.equal(formatDateInTimezone(utcLateNight, 'Asia/Kolkata'), '2026-11-28');
+  });
+
+  it('parses DB serving weights and scales calories, macros, and micronutrients for g, mg, lb, and serving', () => {
+    assert.equal(parseServingWeightGrams('1 medium (35g)'), 35);
+    assert.equal(parseServingWeightGrams('100g'), 100);
+    assert.equal(parseServingWeightGrams('1/2 cup (40g)'), 40);
+    assert.equal(parseServingWeightGrams('1 glass (250ml)'), 250);
+    assert.equal(parseServingWeightGrams('1 serving'), null);
+
+    const base = {
+      calories: 104,
+      protein: 3.1,
+      carbs: 21,
+      fats: 0.8,
+      micronutrients: { fiber_g: 2.8, iron_mg: 1.1, calcium_mg: 14 },
+    };
+
+    // 70g of a 35g roti => 2x
+    const multGrams = calculateServingMultiplier({ amount: 70, unit: 'g', baseServingGrams: 35 });
+    assert.equal(multGrams, 2);
+    const scaledGrams = computeScaledNutrition(base, multGrams!);
+    assert.equal(scaledGrams.calories, 208);
+    assert.equal(scaledGrams.protein, 6.2);
+    assert.equal(scaledGrams.carbs, 42);
+    assert.equal(scaledGrams.fats, 1.6);
+    assert.equal(scaledGrams.micronutrients?.iron_mg, 2.2);
+    assert.equal(scaledGrams.micronutrients?.calcium_mg, 28);
+
+    // 35000 mg of a 35g roti => 1x
+    const multMg = calculateServingMultiplier({ amount: 35000, unit: 'mg', baseServingGrams: 35 });
+    assert.equal(multMg, 1);
+
+    // 1 lb of a 100g food => ~4.5359237x
+    const multLb = calculateServingMultiplier({ amount: 1, unit: 'lb', baseServingGrams: 100 });
+    assert.ok(multLb !== null && Math.abs(multLb - 4.5359237) < 1e-6);
+
+    // Unknown serving weight in weight unit returns null
+    assert.equal(calculateServingMultiplier({ amount: 100, unit: 'g', baseServingGrams: null }), null);
+
+    // Serving unit passes through directly
+    assert.equal(calculateServingMultiplier({ amount: 2.5, unit: 'serving', baseServingGrams: null }), 2.5);
+
+    assert.equal(formatLoggedServingSize(200, 'g'), '200g');
+    assert.equal(formatLoggedServingSize(0.5, 'lb'), '0.5 lb (226.8g)');
+    assert.equal(formatLoggedServingSize(2, 'serving', '1 medium (35g)'), '1 medium (35g)');
   });
 });

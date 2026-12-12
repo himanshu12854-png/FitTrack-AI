@@ -86,7 +86,7 @@ export const foodEntrySchema = z.object({
   carbs: z.number().min(0, 'Carbs cannot be negative').max(2000).default(0),
   fats: z.number().min(0, 'Fats cannot be negative').max(2000).default(0),
   servingSize: z.string().trim().max(80).optional().default('1 serving'),
-  servingQuantity: z.number().min(0.01, 'Quantity must be greater than 0').max(1000).default(1),
+  servingQuantity: z.number().min(0.001, 'Quantity must be greater than 0').max(1000).default(1),
   mealType: z.enum(['breakfast', 'lunch', 'dinner', 'snacks']),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD'),
   micronutrients: micronutrientsSchema,

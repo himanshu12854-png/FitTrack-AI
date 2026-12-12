@@ -187,3 +187,161 @@ export function formatDateInTimezone(date: Date, timezone = 'UTC'): string {
     return date.toISOString().split('T')[0];
   }
 }
+
+export type FoodInputUnit = 'serving' | 'g' | 'mg' | 'lb' | 'oz';
+
+const GRAMS_PER_LB = 453.59237;
+const GRAMS_PER_OZ = 28.349523125;
+
+function roundToDecimals(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+/**
+ * Parses the gram weight (or ml equivalent) from a servingSize label such as
+ * "1 medium (35g)", "100g", "1 cup cooked (150g)", "250ml", "0.5 lb", or "500 mg".
+ * Returns null if no weight/volume unit is present (e.g. "1 serving").
+ */
+export function parseServingWeightGrams(servingSize?: string | null): number | null {
+  if (!servingSize || typeof servingSize !== 'string') return null;
+  const trimmed = servingSize.trim();
+  if (!trimmed) return null;
+
+  const weightPattern =
+    /(\d+(?:\.\d+)?)\s*(mg|g|gm|grams?|kg|oz|ounces?|lbs?|pounds?|ml)\b/i;
+
+  // Prefer weight inside parentheses when present, e.g. "1/2 cup (40g)"
+  const parenMatch = trimmed.match(/\(([^)]+)\)/);
+  const match = (parenMatch && parenMatch[1].match(weightPattern)) || trimmed.match(weightPattern);
+  if (!match) return null;
+
+  const rawNum = Number(match[1]);
+  if (!Number.isFinite(rawNum) || rawNum <= 0) return null;
+
+  const unit = match[2].toLowerCase();
+  let grams: number;
+  if (unit === 'mg') {
+    grams = rawNum / 1000;
+  } else if (unit === 'kg') {
+    grams = rawNum * 1000;
+  } else if (unit === 'oz' || unit === 'ounce' || unit === 'ounces') {
+    grams = rawNum * GRAMS_PER_OZ;
+  } else if (unit === 'lb' || unit === 'lbs' || unit === 'pound' || unit === 'pounds') {
+    grams = rawNum * GRAMS_PER_LB;
+  } else {
+    // g, gm, gram, grams, ml (1 ml ~= 1 g fallback)
+    grams = rawNum;
+  }
+
+  return grams > 0 ? roundToDecimals(grams, 2) : null;
+}
+
+/**
+ * Converts a food weight amount in g, mg, lb, or oz to canonical grams (g).
+ */
+export function foodInputAmountToGrams(
+  amount: number,
+  unit: Exclude<FoodInputUnit, 'serving'>
+): number {
+  const safeVal = safeNonNegative(amount);
+  switch (unit) {
+    case 'g':
+      return safeVal;
+    case 'mg':
+      return safeVal / 1000;
+    case 'lb':
+      return safeVal * GRAMS_PER_LB;
+    case 'oz':
+      return safeVal * GRAMS_PER_OZ;
+  }
+}
+
+/**
+ * Converts canonical grams (g) to a food weight input unit (g, mg, lb, or oz).
+ */
+export function gramsToFoodInputAmount(
+  grams: number,
+  unit: Exclude<FoodInputUnit, 'serving'>
+): number {
+  const safeVal = safeNonNegative(grams);
+  switch (unit) {
+    case 'g':
+      return roundToDecimals(safeVal, 2);
+    case 'mg':
+      return roundToDecimals(safeVal * 1000, 1);
+    case 'lb':
+      return roundToDecimals(safeVal / GRAMS_PER_LB, 3);
+    case 'oz':
+      return roundToDecimals(safeVal / GRAMS_PER_OZ, 2);
+  }
+}
+
+/**
+ * Computes the serving multiplier relative to 1 DB serving.
+ * Returns null if unit is a weight unit and baseServingGrams is unknown.
+ */
+export function calculateServingMultiplier(params: {
+  amount: number;
+  unit: FoodInputUnit;
+  baseServingGrams: number | null;
+}): number | null {
+  const safeAmount = safeNonNegative(params.amount);
+  if (safeAmount <= 0) return 0;
+  if (params.unit === 'serving') return safeAmount;
+  if (!params.baseServingGrams || !Number.isFinite(params.baseServingGrams) || params.baseServingGrams <= 0) {
+    return null;
+  }
+  const grams = foodInputAmountToGrams(safeAmount, params.unit);
+  return grams / params.baseServingGrams;
+}
+
+export interface BaseNutritionValues {
+  calories: number;
+  protein: number;
+  carbs: number;
+  fats: number;
+  micronutrients?: IMicronutrients;
+}
+
+/**
+ * Scales calories, macronutrients, and micronutrients by a serving multiplier.
+ */
+export function computeScaledNutrition(
+  base: BaseNutritionValues,
+  multiplier: number
+): BaseNutritionValues {
+  const m = safeNonNegative(multiplier);
+  const scaledMicros: IMicronutrients | undefined = base.micronutrients
+    ? Object.fromEntries(
+        Object.entries(base.micronutrients)
+          .filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+          .map(([k, v]) => [k, roundToDecimals((v as number) * m, 2)])
+      )
+    : undefined;
+
+  return {
+    calories: Math.round(safeNonNegative(base.calories) * m),
+    protein: roundToDecimals(safeNonNegative(base.protein) * m, 1),
+    carbs: roundToDecimals(safeNonNegative(base.carbs) * m, 1),
+    fats: roundToDecimals(safeNonNegative(base.fats) * m, 1),
+    micronutrients: scaledMicros,
+  };
+}
+
+/**
+ * Formats a concise servingSize label for weight-based food entries.
+ */
+export function formatLoggedServingSize(
+  amount: number,
+  unit: FoodInputUnit,
+  baseServingSize?: string
+): string {
+  if (unit === 'serving') {
+    return baseServingSize?.trim() || '1 serving';
+  }
+  const cleanAmount = roundToDecimals(safeNonNegative(amount), 3);
+  if (unit === 'g') return `${cleanAmount}g`;
+  const grams = roundToDecimals(foodInputAmountToGrams(cleanAmount, unit), 1);
+  return `${cleanAmount} ${unit} (${grams}g)`;
+}

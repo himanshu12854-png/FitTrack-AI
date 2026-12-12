@@ -77,13 +77,12 @@ function LoginForm() {
   const [remainingMs, setRemainingMs] = useState(0);
 
   useEffect(() => {
-    router.prefetch('/dashboard');
     const state = readRateLimit();
     if (state.lockedUntil && state.lockedUntil > Date.now()) {
       setLockedUntil(state.lockedUntil);
       setRemainingMs(state.lockedUntil - Date.now());
     }
-  }, [router]);
+  }, []);
 
   useEffect(() => {
     if (!lockedUntil) {

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth-utils';
 import { connectDB } from '@/lib/db';
 import DietLog from '@/models/DietLog';
-import { foodEntrySchema } from '@/lib/validations';
+import { foodEntrySchema, micronutrientsSchema } from '@/lib/validations';
 import { calculateDailyDietTotals } from '@/lib/nutrition';
 import { z } from 'zod';
 
@@ -96,7 +96,12 @@ const editFoodSchema = z.object({
   carbs: z.number().min(0),
   fats: z.number().min(0),
   servingSize: z.string().optional(),
-  servingQuantity: z.number().min(0.01),
+  servingQuantity: z.number().min(0.001),
+  micronutrients: micronutrientsSchema,
+  nutrientSource: z
+    .enum(['USDA FoodData Central', 'Built-in Nutrition DB', 'AI Estimate', 'Manual'])
+    .optional(),
+  isEstimate: z.boolean().optional(),
 });
 
 // PUT: Update an existing food item
@@ -110,7 +115,21 @@ export async function PUT(req: Request) {
       return NextResponse.json({ success: false, error: validated.error.issues[0].message }, { status: 400 });
     }
 
-    const { date, mealType, entryId, name, calories, protein, carbs, fats, servingSize, servingQuantity } = validated.data;
+    const {
+      date,
+      mealType,
+      entryId,
+      name,
+      calories,
+      protein,
+      carbs,
+      fats,
+      servingSize,
+      servingQuantity,
+      micronutrients,
+      nutrientSource,
+      isEstimate,
+    } = validated.data;
 
     await connectDB();
 
@@ -133,6 +152,15 @@ export async function PUT(req: Request) {
     foodItem.fats = fats;
     foodItem.servingSize = servingSize || foodItem.servingSize;
     foodItem.servingQuantity = servingQuantity;
+    if (micronutrients !== undefined) {
+      foodItem.micronutrients = micronutrients;
+    }
+    if (nutrientSource !== undefined) {
+      foodItem.nutrientSource = nutrientSource;
+    }
+    if (isEstimate !== undefined) {
+      foodItem.isEstimate = isEstimate;
+    }
 
     recalculateTotals(dietLog);
     await dietLog.save();

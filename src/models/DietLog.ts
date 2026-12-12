@@ -101,7 +101,7 @@ const FoodEntrySchema = new Schema<IFoodEntry>(
     servingQuantity: {
       type: Number,
       default: 1,
-      min: 0.1,
+      min: 0.001,
     },
     micronutrients: {
       type: MicronutrientsSchema,

@@ -19,7 +19,17 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { getTodayDate } from '@/lib/utils';
-import { RECOMMENDED_DAILY_INTAKE } from '@/lib/nutrition';
+import {
+  RECOMMENDED_DAILY_INTAKE,
+  calculateServingMultiplier,
+  computeScaledNutrition,
+  foodInputAmountToGrams,
+  formatLoggedServingSize,
+  gramsToFoodInputAmount,
+  parseServingWeightGrams,
+  type BaseNutritionValues,
+  type FoodInputUnit,
+} from '@/lib/nutrition';
 import {
   energyToKcal,
   gramsToMacro,
@@ -85,8 +95,13 @@ export default function CaloriesPage() {
   const [protein, setProtein] = useState<number | ''>('');
   const [carbs, setCarbs] = useState<number | ''>('');
   const [fats, setFats] = useState<number | ''>('');
-  const [servingSize, setServingSize] = useState('1 serving');
+  const [servingSize, setServingSize] = useState('100g');
   const [servingQuantity, setServingQuantity] = useState<number | ''>(1);
+  const [amountInput, setAmountInput] = useState<number | ''>(100);
+  const [amountUnit, setAmountUnit] = useState<FoodInputUnit>('g');
+  const [baseServingSize, setBaseServingSize] = useState('100g');
+  const [baseServingGrams, setBaseServingGrams] = useState<number | null>(null);
+  const [baseNutrition, setBaseNutrition] = useState<BaseNutritionValues | null>(null);
   const [energyUnit, setEnergyUnit] = useState<EnergyUnit>('kcal');
   const [proteinUnit, setProteinUnit] = useState<MacroMassUnit>('g');
   const [carbsUnit, setCarbsUnit] = useState<MacroMassUnit>('g');
@@ -211,6 +226,129 @@ export default function CaloriesPage() {
     setCurrentDate(d.toISOString().split('T')[0]);
   };
 
+  const applyLoadedFood = (match: {
+    displayName?: string;
+    servingSize?: string;
+    calories: number;
+    protein: number;
+    carbs: number;
+    fats: number;
+    micronutrients?: IMicronutrients;
+    source: NutrientSource;
+    isEstimate?: boolean;
+  }) => {
+    const rawServingSize = match.servingSize || '1 serving';
+    const parsedGrams = parseServingWeightGrams(rawServingSize);
+    const base: BaseNutritionValues = {
+      calories: match.calories,
+      protein: match.protein,
+      carbs: match.carbs,
+      fats: match.fats,
+      micronutrients: match.micronutrients,
+    };
+
+    if (match.displayName) setName(match.displayName);
+    setBaseServingSize(rawServingSize);
+    setBaseServingGrams(parsedGrams);
+    setBaseNutrition(base);
+    setServingSize(rawServingSize);
+    setServingQuantity(1);
+
+    if (parsedGrams !== null) {
+      setAmountUnit('g');
+      setAmountInput(parsedGrams);
+    } else {
+      setAmountUnit('serving');
+      setAmountInput(1);
+    }
+
+    setCalories(match.calories);
+    setProtein(match.protein);
+    setCarbs(match.carbs);
+    setFats(match.fats);
+    setMicronutrients(match.micronutrients);
+    setNutrientSource(match.source);
+    setIsEstimate(Boolean(match.isEstimate));
+  };
+
+  const recalculateFromAmount = (
+    nextAmount: number | '',
+    nextUnit: FoodInputUnit,
+    nextBaseGrams: number | null = baseServingGrams
+  ) => {
+    if (nextAmount === '' || !Number.isFinite(nextAmount) || nextAmount <= 0) {
+      if (baseNutrition) {
+        setCalories(0);
+        setProtein(0);
+        setCarbs(0);
+        setFats(0);
+        setMicronutrients(computeScaledNutrition(baseNutrition, 0).micronutrients);
+      }
+      return;
+    }
+
+    if (!baseNutrition) {
+      if (nextUnit === 'serving') {
+        setServingQuantity(nextAmount);
+      } else {
+        setServingSize(formatLoggedServingSize(nextAmount, nextUnit, baseServingSize));
+        setServingQuantity(1);
+      }
+      return;
+    }
+
+    const multiplier = calculateServingMultiplier({
+      amount: nextAmount,
+      unit: nextUnit,
+      baseServingGrams: nextBaseGrams,
+    });
+    if (multiplier === null) return;
+
+    const scaled = computeScaledNutrition(baseNutrition, multiplier);
+    setCalories(scaled.calories);
+    setProtein(scaled.protein);
+    setCarbs(scaled.carbs);
+    setFats(scaled.fats);
+    setMicronutrients(scaled.micronutrients);
+  };
+
+  const handleAmountChange = (rawValue: string) => {
+    const nextAmount = rawValue === '' ? '' : Number(rawValue);
+    setAmountInput(nextAmount);
+    recalculateFromAmount(nextAmount, amountUnit);
+  };
+
+  const handleAmountUnitChange = (nextUnit: FoodInputUnit) => {
+    const prevUnit = amountUnit;
+    setAmountUnit(nextUnit);
+
+    if (amountInput === '' || !Number.isFinite(amountInput) || amountInput <= 0) {
+      return;
+    }
+
+    let convertedAmount: number | '' = amountInput;
+    if (prevUnit !== nextUnit) {
+      if (prevUnit === 'serving' && nextUnit !== 'serving') {
+        if (baseServingGrams && baseServingGrams > 0) {
+          convertedAmount = gramsToFoodInputAmount(amountInput * baseServingGrams, nextUnit);
+        }
+      } else if (prevUnit !== 'serving' && nextUnit === 'serving') {
+        if (baseServingGrams && baseServingGrams > 0) {
+          const grams = foodInputAmountToGrams(amountInput, prevUnit);
+          convertedAmount = Math.round((grams / baseServingGrams) * 100) / 100;
+        } else {
+          convertedAmount = 1;
+        }
+      } else if (prevUnit !== 'serving' && nextUnit !== 'serving') {
+        const grams = foodInputAmountToGrams(amountInput, prevUnit);
+        convertedAmount = gramsToFoodInputAmount(grams, nextUnit);
+      }
+    }
+
+    setAmountInput(convertedAmount);
+    recalculateFromAmount(convertedAmount, nextUnit);
+  };
+
   const handleOpenAdd = (meal: MealType) => {
     setActiveMealType(meal);
     setEditingEntryId(null);
@@ -219,8 +357,13 @@ export default function CaloriesPage() {
     setProtein('');
     setCarbs('');
     setFats('');
-    setServingSize('1 serving');
+    setServingSize('100g');
     setServingQuantity(1);
+    setAmountUnit('g');
+    setAmountInput(100);
+    setBaseServingSize('100g');
+    setBaseServingGrams(null);
+    setBaseNutrition(null);
     setMicronutrients(undefined);
     setNutrientSource('Manual');
     setIsEstimate(false);
@@ -229,16 +372,45 @@ export default function CaloriesPage() {
   };
 
   const handleOpenEdit = (meal: MealType, entry: IFoodEntry) => {
+    const qty = entry.servingQuantity || 1;
+    const rawServingSize = entry.servingSize || '1 serving';
+    const parsedGrams = parseServingWeightGrams(rawServingSize);
+    const base: BaseNutritionValues = {
+      calories: entry.calories,
+      protein: entry.protein,
+      carbs: entry.carbs,
+      fats: entry.fats,
+      micronutrients: entry.micronutrients,
+    };
+
     setActiveMealType(meal);
     setEditingEntryId(entry._id?.toString() || null);
     setName(entry.name);
-    setCalories(entry.calories);
-    setProtein(entry.protein);
-    setCarbs(entry.carbs);
-    setFats(entry.fats);
-    setServingSize(entry.servingSize || '1 serving');
-    setServingQuantity(entry.servingQuantity || 1);
-    setMicronutrients(entry.micronutrients);
+    setBaseServingSize(rawServingSize);
+    setBaseServingGrams(parsedGrams);
+    setBaseNutrition(base);
+    setServingSize(rawServingSize);
+    setServingQuantity(qty);
+
+    if (qty === 1 && parsedGrams !== null) {
+      setAmountUnit('g');
+      setAmountInput(parsedGrams);
+      setCalories(entry.calories);
+      setProtein(entry.protein);
+      setCarbs(entry.carbs);
+      setFats(entry.fats);
+      setMicronutrients(entry.micronutrients);
+    } else {
+      setAmountUnit('serving');
+      setAmountInput(qty);
+      const scaled = computeScaledNutrition(base, qty);
+      setCalories(scaled.calories);
+      setProtein(scaled.protein);
+      setCarbs(scaled.carbs);
+      setFats(scaled.fats);
+      setMicronutrients(scaled.micronutrients);
+    }
+
     setNutrientSource(entry.nutrientSource || 'Manual');
     setIsEstimate(Boolean(entry.isEstimate));
     setLookupNoMatch(false);
@@ -268,15 +440,7 @@ export default function CaloriesPage() {
         return;
       }
       const match = json.data;
-      setName(match.displayName || name);
-      setServingSize(match.servingSize || '1 serving');
-      setCalories(match.calories);
-      setProtein(match.protein);
-      setCarbs(match.carbs);
-      setFats(match.fats);
-      setMicronutrients(match.micronutrients);
-      setNutrientSource(match.source);
-      setIsEstimate(Boolean(match.isEstimate));
+      applyLoadedFood(match);
       toast({
         title: match.isEstimate ? 'AI Estimate loaded' : 'Nutrition loaded',
         description: `Source: ${match.source}`,
@@ -292,11 +456,27 @@ export default function CaloriesPage() {
   const handleSaveFood = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name || calories === '') return;
-    const qty = Number(servingQuantity || 1);
-    if (!Number.isFinite(qty) || qty <= 0) {
-      toast({ title: 'Invalid quantity', description: 'Serving quantity must be greater than 0', variant: 'error' });
+    const amt = Number(amountInput);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast({ title: 'Invalid amount', description: 'Food amount must be greater than 0', variant: 'error' });
       return;
     }
+
+    const isServingMode = amountUnit === 'serving';
+    const finalServingQuantity = isServingMode ? amt : 1;
+    const finalServingSize = isServingMode
+      ? baseServingSize || servingSize || '1 serving'
+      : formatLoggedServingSize(amt, amountUnit, baseServingSize);
+
+    // DietLog stores per-1-serving values and multiplies by servingQuantity on the server.
+    const divisor = isServingMode ? amt : 1;
+    const payloadCalories = Math.round((Number(calories) / divisor) * 100) / 100;
+    const payloadProtein = Math.round((Number(protein || 0) / divisor) * 100) / 100;
+    const payloadCarbs = Math.round((Number(carbs || 0) / divisor) * 100) / 100;
+    const payloadFats = Math.round((Number(fats || 0) / divisor) * 100) / 100;
+    const payloadMicronutrients = isServingMode
+      ? baseNutrition?.micronutrients ?? micronutrients
+      : micronutrients;
 
     try {
       setSubmitting(true);
@@ -310,12 +490,15 @@ export default function CaloriesPage() {
               mealType: activeMealType,
               entryId: editingEntryId,
               name,
-              calories: Number(calories),
-              protein: Number(protein || 0),
-              carbs: Number(carbs || 0),
-              fats: Number(fats || 0),
-              servingSize,
-              servingQuantity: Number(servingQuantity),
+              calories: payloadCalories,
+              protein: payloadProtein,
+              carbs: payloadCarbs,
+              fats: payloadFats,
+              servingSize: finalServingSize,
+              servingQuantity: finalServingQuantity,
+              micronutrients: payloadMicronutrients,
+              nutrientSource,
+              isEstimate,
             }),
           });
           if (!res.ok) throw new Error('Failed to update food entry');
@@ -328,13 +511,13 @@ export default function CaloriesPage() {
               date: currentDate,
               mealType: activeMealType,
               name,
-              calories: Number(calories),
-              protein: Number(protein || 0),
-              carbs: Number(carbs || 0),
-              fats: Number(fats || 0),
-              servingSize,
-              servingQuantity: Number(servingQuantity),
-              micronutrients,
+              calories: payloadCalories,
+              protein: payloadProtein,
+              carbs: payloadCarbs,
+              fats: payloadFats,
+              servingSize: finalServingSize,
+              servingQuantity: finalServingQuantity,
+              micronutrients: payloadMicronutrients,
               nutrientSource,
               isEstimate,
             }),
@@ -957,7 +1140,7 @@ export default function CaloriesPage() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
               transition={{ duration: 0.2, ease: 'easeOut' }}
-              className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200"
+              className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl border border-slate-200"
             >
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
                 <h3 className="text-base font-bold text-slate-900">
@@ -1011,15 +1194,7 @@ export default function CaloriesPage() {
                             key={item.displayName}
                             type="button"
                             onClick={() => {
-                              setName(item.displayName);
-                              setServingSize(item.servingSize);
-                              setCalories(item.calories);
-                              setProtein(item.protein);
-                              setCarbs(item.carbs);
-                              setFats(item.fats);
-                              setMicronutrients(item.micronutrients);
-                              setNutrientSource(item.source);
-                              setIsEstimate(item.isEstimate);
+                              applyLoadedFood(item);
                               setFoodSearchResults([]);
                               setFoodSearchDone(false);
                             }}
@@ -1061,36 +1236,105 @@ export default function CaloriesPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Serving Amount
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 150g or 1 bowl"
-                      value={servingSize}
-                      onChange={(e) => setServingSize(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Serving Quantity
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.01"
-                      required
-                      placeholder="e.g. 1"
-                      value={servingQuantity}
-                      onChange={(e) => {
-                        const nextQty = e.target.value === '' ? '' : Number(e.target.value);
-                        setServingQuantity(nextQty);
-                      }}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
+                <div className="space-y-2.5">
+                  {baseNutrition && (
+                    <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        DB 1 serving: <strong>{baseServingSize}</strong>
+                        {baseServingGrams !== null ? ` (${baseServingGrams}g)` : ''}
+                      </span>
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        {baseNutrition.calories} kcal / serving
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Food Amount *
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.001"
+                          required
+                          placeholder={amountUnit === 'serving' ? 'e.g. 1' : 'e.g. 100'}
+                          value={amountInput}
+                          onChange={(e) => handleAmountChange(e.target.value)}
+                          className="flex-1 min-w-0 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        <select
+                          aria-label="Food amount unit"
+                          value={amountUnit}
+                          onChange={(e) => handleAmountUnitChange(e.target.value as FoodInputUnit)}
+                          className="px-2.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        >
+                          <option value="g">g</option>
+                          <option value="mg">mg</option>
+                          <option value="lb">lb</option>
+                          <option value="oz">oz</option>
+                          <option value="serving">serving</option>
+                        </select>
+                      </div>
+                      {amountInput !== '' && Number(amountInput) > 0 && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {amountUnit === 'serving'
+                            ? baseServingGrams
+                              ? `= ${Math.round(Number(amountInput) * baseServingGrams * 10) / 10}g`
+                              : `= ${Number(amountInput)} × ${baseServingSize}`
+                            : baseServingGrams
+                              ? `= ${Math.round((foodInputAmountToGrams(Number(amountInput), amountUnit) / baseServingGrams) * 100) / 100} serving(s) (${Math.round(foodInputAmountToGrams(Number(amountInput), amountUnit) * 10) / 10}g)`
+                              : `= ${Math.round(foodInputAmountToGrams(Number(amountInput), amountUnit) * 100) / 100}g`}
+                        </p>
+                      )}
+                    </div>
+
+                    {baseNutrition && amountUnit !== 'serving' && baseServingGrams === null ? (
+                      <div>
+                        <label className="block text-xs font-semibold text-amber-800 mb-1">
+                          1 Serving Weight (g)
+                        </label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.1"
+                          placeholder="Enter grams per 1 serving"
+                          onChange={(e) => {
+                            const g = e.target.value === '' ? null : Number(e.target.value);
+                            const validG = g && Number.isFinite(g) && g > 0 ? g : null;
+                            setBaseServingGrams(validG);
+                            if (validG) {
+                              recalculateFromAmount(amountInput, amountUnit, validG);
+                            }
+                          }}
+                          className="w-full px-3 py-2 text-sm border border-amber-300 bg-amber-50/50 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500"
+                        />
+                        <p className="mt-1 text-[11px] text-amber-700">
+                          DB has &quot;{baseServingSize}&quot; without grams — enter grams per serving to auto-calculate.
+                        </p>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Serving Label
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 150g or 1 bowl"
+                          value={amountUnit === 'serving' ? baseServingSize : formatLoggedServingSize(Number(amountInput || 0), amountUnit, baseServingSize)}
+                          onChange={(e) => {
+                            setBaseServingSize(e.target.value);
+                            setServingSize(e.target.value);
+                          }}
+                          readOnly={amountUnit !== 'serving'}
+                          className={`w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                            amountUnit !== 'serving' ? 'bg-slate-50 text-slate-500' : ''
+                          }`}
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1235,6 +1479,32 @@ export default function CaloriesPage() {
                     />
                   </div>
                 </div>
+
+                {micronutrients &&
+                  Object.values(micronutrients).some((v) => typeof v === 'number' && v > 0) && (
+                    <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3">
+                      <p className="text-[11px] font-semibold text-slate-700 mb-1.5">
+                        Calculated Micronutrients (for entered amount)
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                        {(Object.keys(RECOMMENDED_DAILY_INTAKE) as Array<keyof typeof RECOMMENDED_DAILY_INTAKE>).map(
+                          (key) => {
+                            const val = micronutrients[key];
+                            if (typeof val !== 'number' || val <= 0) return null;
+                            const meta = RECOMMENDED_DAILY_INTAKE[key];
+                            return (
+                              <div key={key} className="flex items-center justify-between gap-1">
+                                <span className="truncate text-slate-500">{meta.label}:</span>
+                                <span className="font-semibold text-slate-800 shrink-0">
+                                  {val} {meta.unit}
+                                </span>
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                 <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
                   <button
