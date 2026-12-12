@@ -11,7 +11,12 @@ It seamlessly integrates daily precision nutrition tracking, custom gym split de
 - **Next.js App Router & Server Components**: Server-rendered public landing and marketing pages for optimal SEO, speed, and Core Web Vitals.
 - **Deep Technical SEO**: Canonical URLs, title templates, OpenGraph & Twitter cards, dynamic `sitemap.xml`, `robots.txt`, and JSON-LD structured schemas (`SoftwareApplication`, `Organization`, `BreadcrumbList`).
 - **Private Data Scoping**: All queries are securely scoped to the authenticated user ID. Private dashboard pages are strictly guarded by middleware and tagged with `noindex`.
-- **Dynamic Calorie Diary**: Track Breakfast, Lunch, Dinner, and Snacks. Compares consumption against scientific TDEE macro targets with timezone-aware midnight resets.
+- **Dynamic Calorie Diary & Weight-Based Food Logging**:
+  - Track Breakfast, Lunch, Dinner, and Snacks against personalized TDEE macro targets with timezone-aware midnight resets.
+  - Enter food amounts in **grams (`g`)**, **milligrams (`mg`)**, **pounds (`lb`)**, **ounces (`oz`)**, or **servings (`serving`)** with live scaling of calories, macronutrients, and micronutrients (fiber, iron, calcium, vitamins C/D/B12, potassium, sodium) and clear DB 1-serving weight references.
+  - Built-in nutrition catalog, USDA FoodData Central lookup, and AI meal estimation from text or photos.
+- **Google & Credentials Authentication**: NextAuth v5 (Credentials + Firebase/Google Identity Services) with client-side rate limiting and password recovery via security questions.
+- **Communities & Real-Time Chat**: Create or join fitness communities, send invite links, and chat with members.
 - **Gym Workout Split Builder**: Create custom 3 to 6-day workout splits (e.g. Push/Pull/Legs, Upper/Lower) with custom exercise selections, set/rep ranges, and rest intervals.
 - **In-Gym Live Session Logger**: Interactive checkboxes per set, input actual weight and reps, automatic 60-second rest countdown timer, and personal record (PR) tracking.
 - **Recharts Analytics**: Interactive strength progression curves per exercise and weekly calorie consumption bar charts.
@@ -28,9 +33,9 @@ It seamlessly integrates daily precision nutrition tracking, custom gym split de
 | :--- | :--- |
 | **Frontend** | Next.js (App Router), React 19, TypeScript, Tailwind CSS, Lucide React, Recharts |
 | **Backend** | Next.js Route Handlers, Node.js runtime, MongoDB, Mongoose 9 |
-| **Authentication** | NextAuth.js (v5 beta) Credentials Provider, bcryptjs password hashing |
+| **Authentication** | NextAuth.js (v5 beta) Credentials & Firebase/Google Identity Services, bcryptjs password hashing |
 | **Validation** | Zod v4 schemas for all requests and plan validation |
-| **AI Integration** | Google Gemini 1.5 Flash (`@google/generative-ai`) server-side SDK |
+| **AI Integration** | Google Gemini (`@google/generative-ai`) server-side SDK |
 
 ---
 
@@ -41,10 +46,10 @@ fittrack-ai/
 ├── public/                 # Static assets & icons
 ├── src/
 │   ├── app/                # Next.js App Router
-│   │   ├── (auth)/         # Authentication route group (/login, /register)
+│   │   ├── (auth)/         # Authentication route group (/login, /register, /forgot-password)
 │   │   ├── (dashboard)/    # Authenticated dashboard route group
-│   │   │   ├── dashboard/  # /dashboard, /calories, /workouts, /workout-session, /progress, /ai-assistant, /profile, /settings
-│   │   ├── api/            # Route handlers (/api/auth, /api/diet, /api/workouts, /api/ai, /api/user, /api/dashboard)
+│   │   │   ├── dashboard/  # /dashboard, /calories, /workouts, /workout-session, /progress, /ai-assistant, /communities, /chat, /profile, /settings
+│   │   ├── api/            # Route handlers (/api/auth, /api/diet, /api/nutrition, /api/workouts, /api/ai, /api/chat, /api/user, /api/dashboard)
 │   │   ├── calorie-tracker/# Public SEO landing page
 │   │   ├── workout-planner/# Public SEO landing page
 │   │   ├── ai-fitness-assistant/# Public SEO landing page
@@ -59,9 +64,9 @@ fittrack-ai/
 │   │   └── layout.tsx      # Root layout with JSON-LD schemas
 │   ├── components/         # Reusable React components (Navbar, Footer, Sidebar, Header)
 │   ├── lib/                # Database connection, auth, SEO helpers, Gemini client, utils, validations
-│   ├── models/             # Mongoose schemas (User, UserFitnessProfile, DietLog, WorkoutPlan, WorkoutSession, ExerciseHistory, AIConversation)
+│   ├── models/             # Mongoose schemas (User, UserFitnessProfile, DietLog, FoodNutritionCache, WorkoutPlan, WorkoutSession, ExerciseHistory, AIConversation)
 │   ├── types/              # Comprehensive TypeScript interfaces
-│   └── middleware.ts       # NextAuth route protection middleware
+│   └── proxy.ts            # NextAuth route protection proxy
 ├── .env.example            # Environment configuration template
 └── README.md
 ```
@@ -102,6 +107,12 @@ GEMINI_API_KEY="AIzaSyYourGeminiApiKeyHere"
 npm run dev
 ```
 Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+### 5. Run Unit Tests & Typecheck
+```bash
+node --experimental-strip-types --test src/lib/__tests__/*.test.ts
+npx tsc --noEmit
+```
 
 ---
 
